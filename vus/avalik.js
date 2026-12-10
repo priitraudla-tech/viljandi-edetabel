@@ -131,7 +131,7 @@ async function etapp(id) {
 
   if (e.avalik) {
     vaade.append(
-      el("h2", { text: "Loos" }), kuvaLoos(e.avalik.loos),
+      el("h2", { text: "Loos" }), kuvaLoos(e.avalik.loos, { ajakava: e.avalik.ajakava, seaded: e.avalik.seaded }),
       el("h2", { text: "Ajakava" }), kuvaAjakava(e.avalik.loos, e.avalik.ajakava, e.avalik.seaded), loosiLegend());
   }
 }

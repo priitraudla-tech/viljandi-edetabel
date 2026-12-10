@@ -123,8 +123,8 @@ let demoAndmed = null;
 async function laeDemo() {
   if (demoAndmed) return demoAndmed;
   const d = loeDemo();
-  if (d && d.versioon === 1) return (demoAndmed = d);
-  demoAndmed = { versioon: 1, etapid: {}, regs: {}, postkast: [] };
+  if (d && d.versioon === 2) return (demoAndmed = d);
+  demoAndmed = { versioon: 2, etapid: {}, regs: {}, postkast: [] };
   await kulvaDemo(demoAndmed);
   salvestaDemo(demoAndmed);
   return demoAndmed;
@@ -195,6 +195,16 @@ async function kulvaDemo(d) {
   await toiming("h-olek", { id: naidis.etapp.id, olek: "suletud" });
   await toiming("h-loosi", { id: naidis.etapp.id, seeme: "naidis", edetabel: nimed, kohad });
   await toiming("h-avalda", { id: naidis.etapp.id });
+
+  const tabel = await toiming("h-salvesta-etapp", {
+    nimi: "Näidis: põhitabel (13 osalejat)", kuupaev: laupaev(10), koht: "Kaalu 2 sisehall", tasu: "10 €",
+    max: 16, algus: "09:00", pikkus: 45, puhkus: 0, valjakud: [...valjakud, "Kaalu 2 · väljak 3"],
+    info: "Näide suuremast etapist: väljalangemisega põhitabel ja 3. koha mäng.",
+  });
+  for (const nimi of n.slice(0, 13)) await toiming("h-lisa-osaleja", { id: tabel.etapp.id, nimi });
+  await toiming("h-olek", { id: tabel.etapp.id, olek: "suletud" });
+  await toiming("h-loosi", { id: tabel.etapp.id, formaat: "ko", seeme: "tabel", edetabel: nimed, kohad });
+  await toiming("h-avalda", { id: tabel.etapp.id });
 
   const avatud = await toiming("h-salvesta-etapp", {
     nimi: "VÜS järgmine etapp (demo)", kuupaev: kp2, koht: "Kaalu 2 sisehall", tasu: "10 € kohapeal",

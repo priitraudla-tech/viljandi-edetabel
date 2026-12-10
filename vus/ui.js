@@ -104,7 +104,81 @@ export function loosiLegend() {
   return el("p", { class: "footnote", text: "A1 = grupi A 1. koht. „PF1 võitja“ = 1. poolfinaali võitja. Kohamängude paarid selguvad gruppide järel." });
 }
 
-export function kuvaLoos(loos, { esile } = {}) {
+// Kohatäite silt loetavaks: „A1“ → „Grupp A 1.“, „T1-PF1 võitja“ → „PF1 võitja“
+export const silt = (s) => {
+  const g = /^([A-D])(\d+)$/.exec(s || "");
+  return g ? `Grupp ${g[1]} ${g[2]}.` : String(s || "").replace(/^T\d+-/, "");
+};
+
+function kahvliMang(m, { esile, seemned, aeg, finaal, vaba }) {
+  const rida = (nimi, kohatait) => {
+    const seeme = nimi && seemned ? seemned[nimi] : null;
+    return el("div", { class: `br-player${!nimi && !kohatait ? " is-bye" : ""}${nimi && nimi === esile ? " vus-esile" : ""}` },
+      el("span", { class: "br-name" },
+        seeme ? el("span", { class: "br-seed", text: `[${seeme}]` }) : null,
+        nimi ? el("span", { text: nimi }) : el("i", { text: kohatait ? silt(kohatait) : "vaba pääs" })));
+  };
+  if (vaba) return el("div", { class: "br-match is-faded" }, rida(vaba), rida(null));
+  return el("div", { class: `br-match${finaal ? " is-final" : ""}` },
+    aeg ? el("div", { class: "vus-br-aeg", text: aeg }) : null,
+    rida(m.p1, m.s1), rida(m.p2, m.s2));
+}
+
+function kahvel(voorud, opts) {
+  return el("div", { class: "br-wrap" },
+    el("div", { class: "br-bracket", style: `min-width:${voorud.length * 200}px` }, voorud.map((v, i) =>
+      el("div", { class: "br-round" },
+        el("div", { class: "br-round-title", text: v.pealkiri }),
+        el("div", { class: "br-matches" }, v.mangud.map((m) =>
+          kahvliMang(m, { ...opts, finaal: i === voorud.length - 1 && !m.vaba, vaba: m.vaba, aeg: opts.aeg?.(m) })))))));
+}
+
+function uksik(m, opts) {
+  return el("div", { class: "vus-uksik" }, el("p", { class: "br-round-title", text: m.nimi }), kahvliMang(m, { ...opts, aeg: opts.aeg?.(m) }));
+}
+
+// Väljalangemise osad kahvlina: põhitabel (ko) või gruppide järel tulevad poolfinaalid ja finaal.
+export function kuvaKahvel(loos, { esile, ajakava, seaded } = {}) {
+  const leia = (id) => loos.mangud.find((m) => m.id === id);
+  const kus = Object.fromEntries((ajakava || []).map((a) => [a.id, a]));
+  const opts = {
+    esile,
+    seemned: Object.fromEntries((loos.asetus || []).map((a) => [a.nimi, a.asetus])),
+    aeg: seaded ? (m) => (kus[m.id] ? `${kell(seaded, kus[m.id].slot)} · ${seaded.valjakud[kus[m.id].valjak] || ""}` : "") : null,
+  };
+  const plokid = [];
+  if (loos.formaat === "ko") {
+    const voorud = [];
+    const esimene = [];
+    for (let i = 0; i < loos.tabel.length; i += 2) {
+      const [a, b] = [loos.tabel[i], loos.tabel[i + 1]];
+      esimene.push(a && b ? loos.mangud.find((m) => m.ring === 1 && m.p1 === a && m.p2 === b) : { vaba: a || b });
+    }
+    voorud.push({ pealkiri: loos.mangud.find((m) => m.ring === 1)?.nimi.replace(/ \d+$/, "") || "1. ring", mangud: esimene });
+    for (let r = 2; loos.mangud.some((m) => m.ring === r && m.id !== "K3"); r++) {
+      const mangud = loos.mangud.filter((m) => m.ring === r && m.id !== "K3");
+      voorud.push({ pealkiri: mangud[0].nimi.replace(/ \d+$/, ""), mangud });
+    }
+    plokid.push(el("h3", { text: "Põhitabel" }), kahvel(voorud, opts));
+    if (leia("K3")) plokid.push(uksik(leia("K3"), opts));
+  } else if (loos.formaat === "g2x") {
+    plokid.push(el("h3", { text: "Väljamängud" }),
+      kahvel([{ pealkiri: "Poolfinaal", mangud: [leia("PF1"), leia("PF2")] }, { pealkiri: "Finaal", mangud: [leia("F")] }], opts));
+    const kohad = loos.mangud.filter((m) => m.id === "K3" || /^K\d+$/.test(m.id));
+    if (kohad.length) plokid.push(el("div", { class: "vus-uksikud" }, kohad.map((m) => uksik(m, opts))));
+  } else if (loos.formaat === "g4") {
+    for (let k = 1; leia(`T${k}-PF1`) || leia(`T${k}`); k++) {
+      const pf = leia(`T${k}-PF1`);
+      if (!pf) { plokid.push(uksik(leia(`T${k}`), opts)); continue; }
+      plokid.push(el("h3", { text: leia(`T${k}-F`).nimi.replace(/–\d+$/, (x) => `–${Number(x.slice(1)) + 2}`) }),
+        kahvel([{ pealkiri: "Poolfinaal", mangud: [pf, leia(`T${k}-PF2`)] }, { pealkiri: "Finaal", mangud: [leia(`T${k}-F`)] }], opts),
+        uksik(leia(`T${k}-K`), opts));
+    }
+  }
+  return plokid.length ? el("div", { class: "vus-kahvel" }, plokid) : null;
+}
+
+export function kuvaLoos(loos, { esile, ajakava, seaded } = {}) {
   const wrap = el("div", { class: "vus-loos" });
   const asetus = Object.fromEntries((loos.asetus || []).map((a) => [a.nimi, a]));
   const kirjeldus = FORMAADID[loos.formaat];
@@ -121,15 +195,9 @@ export function kuvaLoos(loos, { esile } = {}) {
             asetus[n] ? el("span", { class: "muted small", text: asetus[n].edetabeliKoht ? ` asetus ${asetus[n].asetus}` : " uus" }) : null)))));
     }
     wrap.append(grid);
-  } else if (loos.tabel) {
-    const paarid = [];
-    for (let i = 0; i < loos.tabel.length; i += 2) paarid.push([loos.tabel[i], loos.tabel[i + 1]]);
-    wrap.append(el("section", { class: "vus-card" },
-      el("h3", { text: "Põhitabel (1. ring)" }),
-      el("ol", { class: "vus-grupp" }, paarid.map(([a, b]) =>
-        el("li", { class: a === esile || b === esile ? "vus-esile" : "" },
-          `${a || "vaba pääs"} – ${b || "vaba pääs"}`)))));
   }
+  const k = kuvaKahvel(loos, { esile, ajakava, seaded });
+  if (k) wrap.append(k);
   if ((loos.logi || []).length)
     wrap.append(el("p", { class: "footnote" }, "Korraldaja muudatused: ",
       loos.logi.map((l) => `${l.nimi1} ↔ ${l.nimi2}${l.pohjus ? ` (${l.pohjus})` : ""}`).join("; ")));

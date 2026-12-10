@@ -238,7 +238,7 @@ async function loosVaade(sisu) {
     const v2 = el("select", {}, nimed.map((x, i) => el("option", { value: x, text: x, selected: i === 1 })));
     const pohjus = el("input", { placeholder: "nt sama perekond", maxlength: "120" });
     blokk.push(
-      el("h2", { text: "Loosi tulemus" }), kuvaLoos(e.loos),
+      el("h2", { text: "Loosi tulemus" }), kuvaLoos(e.loos, { ajakava: e.ajakava, seaded: e.seaded }),
       el("h3", { style: "margin-top:20px", text: "Vaheta kaks mängijat" }),
       el("div", { class: "vus-vali vus-card" },
         el("label", { class: "admin-field" }, "Mängija", v1),
