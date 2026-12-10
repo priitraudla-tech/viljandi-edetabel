@@ -1,0 +1,121 @@
+/* VÜS registreerimise ja turniiri lehed. Põhistiil tuleb ../style.css-ist. */
+
+.site-nav.vus-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.vus-main { padding-top: 22px; padding-bottom: 48px; }
+.vus-main h2 { font-size: clamp(1.375rem, 3vw, 1.75rem); font-weight: 800; letter-spacing: -0.02em; margin: 28px 0 12px; }
+.vus-main h3 { font-size: 1.0625rem; font-weight: 600; margin: 0 0 10px; }
+.vus-main p { max-width: 68ch; }
+
+.vus-demo {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px max(16px, calc((100vw - 1180px) / 2)); background: var(--warn-dim); color: var(--text);
+  border-bottom: 1px solid var(--border); font-size: 14px;
+}
+.vus-demo p { margin: 0; }
+.vus-demo b { color: var(--warn); }
+.vus-demo-nupud { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.vus-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 18px;
+  border: 0; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent);
+  font: 600 15px/1.2 var(--font-body); text-decoration: none; cursor: pointer;
+}
+.vus-btn:hover { opacity: 0.88; }
+.vus-btn.ghost { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.vus-btn.ghost:hover { box-shadow: inset 0 0 0 1px var(--border-hover); opacity: 1; }
+.vus-btn.ohtlik { background: transparent; color: var(--down); box-shadow: inset 0 0 0 1px rgba(255, 138, 122, 0.5); }
+.vus-btn.small { min-height: 36px; padding: 0 14px; font-size: 13px; }
+.vus-btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+.vus-nupurida { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+
+.vus-badge {
+  display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: var(--r-pill);
+  background: var(--surface-warm); color: var(--text-2); font: 600 12px/1 var(--font-body); white-space: nowrap;
+}
+.vus-badge.ok { background: var(--up-dim); color: var(--up); }
+.vus-badge.hoiatus { background: var(--warn-dim); color: var(--warn); }
+.vus-badge.halb { background: var(--down-dim); color: var(--down); }
+
+.vus-card {
+  background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-inset), var(--shadow-ring);
+  padding: 16px 18px; min-width: 0;
+}
+.vus-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.vus-etapp-kaart { display: flex; flex-direction: column; gap: 8px; color: inherit; text-decoration: none; }
+a.vus-etapp-kaart:hover { box-shadow: var(--shadow-inset), var(--shadow-card); }
+.vus-etapp-kaart h3 { margin: 0; font-size: 1.125rem; font-weight: 800; letter-spacing: -0.01em; }
+.vus-etapp-kaart p { margin: 0; color: var(--text-2); font-size: 14px; }
+
+.vus-info { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 15px; }
+.vus-info dt { color: var(--text-3); }
+.vus-info dd { margin: 0; color: var(--text); }
+
+.vus-kaks { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.vus-vorm { display: flex; flex-direction: column; gap: 12px; }
+.vus-vorm .admin-field textarea { min-height: 76px; padding: 10px 12px; }
+.vus-vorm .rida { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.vus-noustun { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.vus-noustun input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+
+.vus-nimekiri { margin: 0; padding-left: 1.6em; columns: 2 220px; column-gap: 24px; }
+.vus-nimekiri li { padding: 3px 0; break-inside: avoid; }
+
+.vus-grupid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.vus-grupp { margin: 0; padding-left: 1.5em; }
+.vus-grupp li { padding: 4px 0; }
+.vus-esile { color: var(--accent); }
+.vus-esile b, .vus-esile span { color: inherit; }
+
+.vus-ajakava { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.vus-slot { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; }
+.vus-kell { font: 600 1rem/44px var(--font-mono); color: var(--text); }
+.vus-slot-read { display: grid; gap: 6px; }
+.vus-mang {
+  display: grid; grid-template-columns: minmax(110px, auto) minmax(0, 1fr) auto; gap: 4px 12px; align-items: center;
+  min-height: 44px; padding: 8px 14px; border: 0; border-radius: var(--r-md); background: var(--surface);
+  box-shadow: var(--shadow-inset), var(--shadow-ring); color: var(--text); font: 400 14px/1.35 var(--font-body); text-align: left;
+}
+button.vus-mang { cursor: pointer; }
+button.vus-mang:hover { box-shadow: var(--shadow-inset), var(--shadow-card); }
+.vus-mang.vus-valja { background: var(--surface-warm); }
+.vus-mang.vus-esile { box-shadow: inset 0 0 0 2px var(--accent); }
+.vus-valjak { color: var(--text-3); font-size: 13px; }
+.vus-paar b { font-weight: 600; }
+.vus-paar i { color: var(--text-2); }
+.vus-mang-nimi { color: var(--text-3); font-size: 13px; text-align: right; }
+
+.vus-tabelid { overflow-x: auto; }
+.vus-tabel { width: 100%; border-collapse: collapse; font-size: 14px; }
+.vus-tabel th, .vus-tabel td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.vus-tabel th { color: var(--text-3); font-weight: 600; font-size: 13px; }
+.vus-tabel td select { min-height: 36px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.vus-tabel tr.loobunud td { color: var(--text-3); text-decoration: line-through; }
+
+.vus-tabs { margin: 18px 0 6px; overflow-x: auto; max-width: 100%; }
+.vus-hoiatus { margin: 12px 0; padding: 10px 14px; border-radius: var(--r-md); background: var(--warn-dim); color: var(--text); font-size: 14px; }
+.vus-hoiatus ul { margin: 6px 0 0; padding-left: 1.2em; }
+
+.vus-dialog { width: min(640px, calc(100vw - 24px)); max-height: 86vh; padding: 18px 20px; border: 0; border-radius: var(--r-lg); background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
+.vus-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.vus-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vus-dialog-head h2 { margin: 0; font-size: 1.25rem; }
+.vus-kiri { border-top: 1px solid var(--border); padding: 12px 0; }
+.vus-kiri-meta { margin: 0 0 8px; font-size: 13px; color: var(--text-3); }
+.vus-kiri-meta b { color: var(--text); font-size: 15px; }
+.vus-kiri-tekst { margin: 0; white-space: pre-wrap; font: 400 14px/1.5 var(--font-body); color: var(--text-2); }
+.vus-kiri-tekst a { color: var(--accent); word-break: break-all; }
+
+.vus-vali { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.vus-vali .admin-field { min-width: 160px; flex: 1 1 160px; }
+.vus-vali select, .vus-vorm select { min-height: 44px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 10px; font: 400 14px/1.4 var(--font-body); }
+code { font: 600 13px/1 var(--font-mono); color: var(--text); }
+
+@media (max-width: 760px) {
+  .vus-kaks { grid-template-columns: minmax(0, 1fr); }
+  .vus-mang { grid-template-columns: minmax(0, 1fr); }
+  .vus-mang-nimi { text-align: left; }
+  .vus-vorm .rida { grid-template-columns: minmax(0, 1fr); }
+  .site-nav.vus-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vus-slot { grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+}

@@ -1,0 +1,177 @@
+// Testid: VÜS registreerimine, loos, ajakava ja API (ilma võrguta).
+// Käivita:  node scripts/test_vus.mjs
+// API test kasutab Node'i sisseehitatud SQLite'i D1 asemel.
+
+import { DatabaseSync } from "node:sqlite";
+import * as core from "../vus/core.js";
+import { kaivita, tallinnaAeg, rasi } from "../vus/teenus.js";
+import { onRequest } from "../functions/api/vus/[[path]].js";
+
+let ok = 0, vigu = 0;
+const kontroll = (tingimus, nimi) => {
+  if (tingimus) { ok++; console.log(`  OK   ${nimi}`); }
+  else { vigu++; console.log(`  VIGA ${nimi}`); }
+};
+const eeldaViga = async (f, nimi) => {
+  try { await f(); kontroll(false, nimi); } catch (e) { kontroll(true, `${nimi} (${e.message})`); }
+};
+
+const nimed = Array.from({ length: 20 }, (_, i) => `Mängija ${String.fromCharCode(65 + i)}ev`);
+
+console.log("core: asetus ja loos");
+{
+  const a = core.aseta(["Uus Tulija", nimed[3], nimed[0], nimed[1]], nimed, "s");
+  kontroll(a.map((x) => x.nimi).join("|") === [nimed[0], nimed[1], nimed[3], "Uus Tulija"].join("|"), "edetabeli järjekord, uus viimaseks");
+  kontroll(core.norm("Helmar  Mirka") === core.norm("Heimar Mirka"), "nimealias Helmar → Heimar");
+  const l1 = core.loosi(core.aseta(nimed.slice(0, 9), nimed, "x"), "g3", "x");
+  kontroll(l1.grupid.map((g) => g.mangijad.length).join() === "3,3,3", "9 osalejat → 3 × 3");
+  kontroll(l1.grupid[0].mangijad[0] === nimed[0] && l1.grupid[1].mangijad[0] === nimed[1] && l1.grupid[2].mangijad[1] === nimed[3], "madu: 1→A, 2→B, 4→C");
+  const l2 = core.loosi(core.aseta(nimed.slice(0, 9), nimed, "x"), "g3", "x");
+  kontroll(JSON.stringify(l1) === JSON.stringify(l2), "sama seeme → sama loos");
+  for (const n of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16]) {
+    for (const f of core.sobivadFormaadid(n)) {
+      const l = core.loosi(core.aseta(nimed.slice(0, n), nimed, "t"), f, "t");
+      const aj = core.teeAjakava(l, { algus: "10:00", pikkus: 45, puhkus: 0, valjakud: ["1", "2"] });
+      const h = core.kontrolli(l, aj);
+      if (h.length || aj.length !== l.mangud.length) { kontroll(false, `${n} ${f}: ${h.join("; ")}`); }
+    }
+  }
+  kontroll(true, "kõik formaadid 3–16 osalejale: ajakavas iga mäng, konflikte pole");
+  const ko = core.loosi(core.aseta(nimed.slice(0, 6), nimed, "k"), "ko", "k");
+  kontroll(ko.tabel.length === 8 && ko.tabel.filter((x) => x === null).length === 2, "6 tabelis → 8 kohta, 2 vaba pääsu");
+  kontroll(ko.tabel[0] === nimed[0] && ko.tabel[7] === nimed[1], "1. ja 2. asetus eri otstes");
+  kontroll(ko.mangud.some((m) => m.id === "K3"), "3. koha mäng olemas");
+  const v = core.vaheta(core.loosi(core.aseta(nimed.slice(0, 6), nimed, "v"), "g2x", "v"), nimed[0], nimed[1], "test");
+  kontroll(v.grupid[0].mangijad[0] === nimed[1] && v.logi.length === 1, "vahetus ja logi");
+  const pr = core.loosi(core.aseta(nimed.slice(0, 5), nimed, "p"), "rr1", "p");
+  const hiline = core.teeAjakava(pr, { algus: "10:00", pikkus: 45, puhkus: 0, valjakud: ["1", "2"] }, { [nimed[0]]: "11:30" });
+  const esimene = Math.min(...hiline.filter((a) => { const m = pr.mangud.find((x) => x.id === a.id); return m.p1 === nimed[0] || m.p2 === nimed[0]; }).map((a) => a.slot));
+  kontroll(esimene >= 2, "varaseim aeg 11:30 → esimene mäng ≥ 11:30");
+  const puhanud = core.teeAjakava(pr, { algus: "10:00", pikkus: 45, puhkus: 1, valjakud: ["1", "2"] });
+  kontroll(core.kontrolli(pr, puhanud).length === 0, "puhkusega ajakava kehtib");
+}
+
+// ---------- teenus mälus ----------
+
+function malurepo() {
+  const d = { etapid: {}, regs: {} };
+  const k = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
+  return {
+    d,
+    etapid: async () => Object.values(d.etapid).map(k),
+    etapp: async (id) => k(d.etapid[id]) || null,
+    salvestaEtapp: async (e) => { d.etapid[e.id] = k(e); },
+    kustutaEtapp: async (id) => { delete d.etapid[id]; },
+    registreeringud: async (id) => Object.values(d.regs).filter((r) => r.etappId === id).map(k),
+    registreering: async (id) => k(d.regs[id]) || null,
+    registreeringRasiga: async (h) => k(Object.values(d.regs).find((r) => r.tokenRasi === h)) || null,
+    salvestaReg: async (r) => { d.regs[r.id] = k(r); },
+    kustutaReg: async (id) => { delete d.regs[id]; },
+  };
+}
+
+console.log("teenus: registreerimise voog");
+{
+  const postkast = [];
+  const ctx = { repo: malurepo(), base: "https://x", nyyd: () => tallinnaAeg(), testreziim: true, saada: async (k) => postkast.push(k) };
+  const h = (t, a) => kaivita(ctx, t, a, true);
+  const m = (t, a) => kaivita(ctx, t, a, false);
+  const { etapp: e } = await h("h-salvesta-etapp", { nimi: "Test", kuupaev: "2099-01-10", koht: "Kaalu 2", max: 3, valjakud: "V1\nV2", tahtaeg: "2099-01-08T20:00" });
+  await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Mari Maasikas", email: "m@x.ee", noustun: true }), "mustandile ei saa registreeruda");
+  await h("h-olek", { id: e.id, olek: "avatud" });
+  await eeldaViga(() => m("h-etapid"), "mängija ei saa haldustoimingut");
+  await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Mari Maasikas", email: "m@x.ee" }), "nõusolekuta ei saa");
+  await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Mari", email: "m@x.ee", noustun: true }), "ainult eesnimi ei sobi");
+  const linkid = [];
+  for (const [i, n] of ["Mari Maasikas", "Jaan Tamm", "Kati Karu", "Peeter Puu"].entries()) {
+    const v = await m("registreeru", { etappId: e.id, nimi: n, email: `p${i}@x.ee`, noustun: true });
+    linkid.push(new URL(v.link).searchParams.get("t"));
+  }
+  kontroll(postkast.length === 4 && postkast[0].teema.startsWith("Kinnita"), "4 kinnituskirja");
+  const avalik0 = (await m("etapp", { id: e.id })).etapp;
+  kontroll(avalik0.osalejad.length === 0, "kinnitamata ei ole avalikus nimekirjas");
+  for (const t of linkid) await m("minu", { t });
+  const minu4 = await m("minu", { t: linkid[3] });
+  kontroll(minu4.reg.olek === "ootel" && minu4.reg.ootejrk === 1, "neljas → ootenimekiri (max 3)");
+  kontroll(!("email" in (await m("etapp", { id: e.id })).etapp) && JSON.stringify(await m("etapp", { id: e.id })).indexOf("@x.ee") === -1, "avalik vastus ei sisalda e-posti");
+  await m("loobu", { t: linkid[1] });
+  kontroll((await m("minu", { t: linkid[3] })).reg.olek === "osaleja", "loobumisel tõuseb ootel osaleja");
+  kontroll(postkast.some((k) => k.teema.startsWith("Vabanes")), "vabanenud koha kiri");
+  const topelt = await m("registreeru", { etappId: e.id, nimi: "Mari Maasikas", email: "P0@x.ee", noustun: true });
+  kontroll((await ctx.repo.registreeringud(e.id)).length === 4 && topelt.link, "sama e-post uuesti → uus link, uut kirjet ei teki");
+  await eeldaViga(() => m("minu", { t: linkid[0] }), "vana link kehtetu pärast uut");
+  await h("h-olek", { id: e.id, olek: "suletud" });
+  await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Hilja Tulija", email: "h@x.ee", noustun: true }), "suletud etapile ei saa");
+  const lo = await h("h-loosi", { id: e.id, edetabel: ["Kati Karu"], seeme: "a" });
+  kontroll(lo.etapp.loos.asetus[0].nimi === "Kati Karu" && lo.etapp.olek === "loositud", "loos: edetabelis olev esimeseks");
+  kontroll((await m("etapp", { id: e.id })).etapp.avalik === null, "avaldamata loos pole avalik");
+  const av = await h("h-avalda", { id: e.id });
+  kontroll(/saadeti: 3/.test(av.teade), "avaldamisel kiri igale osalejale");
+  const mm = await m("minu", { t: topelt.link.split("t=")[1] });
+  kontroll(mm.mangud.length === 2 && mm.mangud.every((x) => x.kell), "mängija näeb oma mänge ja kellaaegu");
+  await h("h-nihuta", { id: e.id, mangId: lo.etapp.loos.mangud[0].id, slot: 5, valjak: 1 });
+  const peale = (await h("h-etapp", { id: e.id })).etapp;
+  kontroll(peale.muudetud && (await m("etapp", { id: e.id })).etapp.avalik.ajakava[0].slot !== 5, "nihutus ei muuda avalikku enne avaldamist");
+  await m("kustuta-andmed", { t: topelt.link.split("t=")[1] });
+  const r0 = Object.values(ctx.repo.d.regs).find((r) => r.nimi === "Mari Maasikas");
+  kontroll(r0.email === null && r0.olek === "osaleja", "kontaktide kustutamine pärast tähtaega: nimi jääb");
+  const vana = await h("h-salvesta-etapp", { nimi: "Vana", kuupaev: "2000-01-01", valjakud: "V1" });
+  ctx.repo.d.regs.vana = { id: "vana", etappId: vana.etapp.id, nimi: "Vana Mees", email: "v@x.ee", telefon: "5", olek: "osaleja", aeg: "x" };
+  await h("h-etapid", {});
+  kontroll(ctx.repo.d.regs.vana.email === null && ctx.repo.d.regs.vana.telefon === "", "kontaktid kustuvad 60 päeva pärast etappi");
+}
+
+// ---------- API + SQLite ----------
+
+function d1(db) {
+  const stmt = (sql, args = []) => ({
+    bind: (...a) => stmt(sql, a),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => db.prepare(sql).run(...args),
+    _exec: () => (args.length ? db.prepare(sql).run(...args) : db.exec(sql)),
+  });
+  return { prepare: (sql) => stmt(sql), batch: async (list) => list.map((s) => s._exec()) };
+}
+
+console.log("API: Pages Function + SQLite");
+{
+  const db = d1(new DatabaseSync(":memory:"));
+  const env = { VUS_DB: db, VUS_ADMIN_PASSWORD: "salajane" };
+  const kutsu = async (toiming, andmed, paised = {}, envX = env) => {
+    const req = new Request(`https://vus.test/api/vus/${toiming}`, {
+      method: toiming === "olek" ? "GET" : "POST",
+      headers: { "content-type": "application/json", ...paised },
+      body: toiming === "olek" ? undefined : JSON.stringify(andmed || {}),
+    });
+    const r = await onRequest({ request: req, env: envX, params: { path: [toiming] } });
+    return { status: r.status, j: await r.json() };
+  };
+  kontroll((await kutsu("olek", null, {}, {})).j.mode === "demo", "ilma D1-ta: demo");
+  const ol = (await kutsu("olek")).j;
+  kontroll(ol.mode === "live" && ol.haldus === "parool", "D1-ga: live, parool");
+  kontroll((await kutsu("h-etapid", {})).status === 401, "paroolita 401");
+  kontroll((await kutsu("h-etapid", {}, { "x-vus-parool": "vale" })).status === 401, "vale parooliga 401");
+  kontroll((await kutsu("h-etapid", {}, { "cf-access-authenticated-user-email": "kes@x.ee" })).status === 401, "võltsitud Accessi päis ei anna õigust");
+  const P = { "x-vus-parool": "salajane" };
+  const loodud = await kutsu("h-salvesta-etapp", { nimi: "API etapp", kuupaev: "2099-02-02", valjakud: ["V1", "V2"] }, P);
+  kontroll(loodud.status === 200 && loodud.j.etapp.id === "2099-02-02", "etapp luuakse");
+  await kutsu("h-olek", { id: "2099-02-02", olek: "avatud" }, P);
+  const reg = await kutsu("registreeru", { etappId: "2099-02-02", nimi: "Ants Antsu", email: "a@x.ee", noustun: true });
+  kontroll(reg.status === 200 && reg.j.link.startsWith("https://vus.test/vus/minu/?t="), "registreerumine, testrežiimis link");
+  const t = reg.j.link.split("t=")[1];
+  const minu = await kutsu("minu", { t });
+  kontroll(minu.j.reg.olek === "osaleja" && minu.j.kinnitati, "kinnitus lingiga");
+  kontroll((await kutsu("minu", { t: "x".repeat(24) })).status === 404, "tundmatu link → 404");
+  const rida = db.prepare("SELECT token_rasi FROM registreeringud").first;
+  kontroll((await rida()).token_rasi === (await rasi(t)), "andmebaasis on ainult lingi räsi");
+  kontroll((await kutsu("registreeru", { etappId: "2099-02-02", nimi: "x", email: "y" })).status === 400, "vigane sisend → 400");
+  const pikk = await onRequest({
+    request: new Request("https://vus.test/api/vus/registreeru", { method: "POST", body: "x".repeat(30000) }),
+    env, params: { path: ["registreeru"] },
+  });
+  kontroll(pikk.status === 413, "liiga suur päring → 413");
+}
+
+console.log(`\n${ok} OK, ${vigu} viga`);
+process.exit(vigu ? 1 : 0);

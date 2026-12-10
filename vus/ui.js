@@ -1,0 +1,190 @@
+// Lehtede ühised osad: DOM-abid, demo-riba, loosi ja ajakava kuvamine.
+
+import { reziim, postkast, lahtestaDemo, BAAS } from "./pood.js";
+import { FORMAADID, kell, osalised } from "./core.js";
+import { kuupaevTekst, tahtaegTekst } from "./teenus.js";
+
+export { kuupaevTekst, tahtaegTekst };
+
+export const $ = (s, r = document) => r.querySelector(s);
+
+// replaceChildren, mis jätab tühjad (null, false) välja
+export const asenda = (kast, ...lapsed) => kast.replaceChildren(...lapsed.flat().filter((x) => x != null && x !== false));
+
+export function el(tag, attrs = {}, ...lapsed) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e && typeof v !== "string") e[k] = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const l of lapsed.flat()) if (l != null && l !== false) e.append(l instanceof Node ? l : String(l));
+  return e;
+}
+
+export const OLEK = {
+  mustand: "Mustand (pole avalik)",
+  avatud: "Registreerimine avatud",
+  suletud: "Registreerimine suletud",
+  loositud: "Loositud, avaldamata",
+  avaldatud: "Loos ja ajakava avaldatud",
+};
+export const REG_OLEK = {
+  kinnitamata: "Kinnitamata",
+  osaleja: "Osaleja",
+  ootel: "Ootenimekirjas",
+  loobunud: "Loobunud",
+};
+
+export function margis(tekst, liik = "") {
+  return el("span", { class: `vus-badge ${liik}`, text: tekst });
+}
+
+export function teade(kast, tekst, liik = "") {
+  kast.className = `admin-status ${liik ? `is-${liik}` : ""}`;
+  kast.textContent = tekst;
+}
+
+// Demo-riba ja demo-postkast
+export async function demoRiba() {
+  const r = await reziim();
+  if (r.reziim !== "demo") return r;
+  const dlg = el("dialog", { class: "vus-dialog", "aria-labelledby": "pk-pealkiri" });
+  const sisu = el("div", { class: "vus-postkast" });
+  dlg.append(
+    el("div", { class: "vus-dialog-head" },
+      el("h2", { id: "pk-pealkiri", text: "Demo-postkast" }),
+      el("button", { class: "vus-btn ghost", type: "button", text: "Sulge", onclick: () => dlg.close() })),
+    el("p", { class: "muted small", text: "Kirjad, mis päris süsteem oleks saatnud. Lingid toimivad." }),
+    sisu,
+  );
+  const ava = async () => {
+    asenda(sisu);
+    const kirjad = await postkast();
+    if (!kirjad.length) sisu.append(el("p", { class: "muted", text: "Kirju veel pole. Registreeru mõnele etapile." }));
+    for (const k of kirjad) {
+      const tekst = el("pre", { class: "vus-kiri-tekst" });
+      // Lingid klikitavaks, ülejäänu tekstina
+      String(k.tekst).split(/(https?:\/\/\S+)/).forEach((osa) =>
+        tekst.append(/^https?:\/\//.test(osa) ? el("a", { href: osa, text: osa }) : osa));
+      sisu.append(el("article", { class: "vus-kiri" },
+        el("p", { class: "vus-kiri-meta" },
+          el("b", { text: k.teema }), el("br"),
+          `${k.kellele} · ${new Date(k.aeg).toLocaleString("et-EE")}`),
+        tekst));
+    }
+    dlg.showModal();
+  };
+  const riba = el("div", { class: "vus-demo", role: "note" },
+    el("p", {},
+      el("b", { text: "Testversioon." }),
+      " Andmed on ainult selles brauseris ja kirju päriselt ei saadeta."),
+    el("div", { class: "vus-demo-nupud" },
+      el("button", { class: "vus-btn small", type: "button", text: "Demo-postkast", onclick: ava }),
+      el("button", {
+        class: "vus-btn ghost small", type: "button", text: "Alusta otsast",
+        onclick: async () => {
+          if (!confirm("Kustutada kõik demo andmed ja alustada algusest?")) return;
+          await lahtestaDemo();
+          location.href = `${BAAS}/vus/`;
+        },
+      })),
+  );
+  document.body.append(dlg);
+  $(".topbar").after(riba);
+  return r;
+}
+
+// ---------- loos ----------
+
+export function loosiLegend() {
+  return el("p", { class: "footnote", text: "A1 = grupi A 1. koht. „PF1 võitja“ = 1. poolfinaali võitja. Kohamängude paarid selguvad gruppide järel." });
+}
+
+export function kuvaLoos(loos, { esile } = {}) {
+  const wrap = el("div", { class: "vus-loos" });
+  const asetus = Object.fromEntries((loos.asetus || []).map((a) => [a.nimi, a]));
+  const kirjeldus = FORMAADID[loos.formaat];
+  wrap.append(el("p", { class: "muted small" },
+    `${kirjeldus.nimi}. ${kirjeldus.kirjeldus} Loosi seeme: `, el("code", { text: loos.seeme || "—" })));
+  if (loos.grupid) {
+    const grid = el("div", { class: "vus-grupid" });
+    for (const g of loos.grupid) {
+      grid.append(el("section", { class: "vus-card" },
+        el("h3", { text: loos.grupid.length === 1 ? "Osalejad" : `Grupp ${g.id}` }),
+        el("ol", { class: "vus-grupp" }, g.mangijad.map((n) =>
+          el("li", { class: n === esile ? "vus-esile" : "" },
+            el("span", { text: n }),
+            asetus[n] ? el("span", { class: "muted small", text: asetus[n].edetabeliKoht ? ` asetus ${asetus[n].asetus}` : " uus" }) : null)))));
+    }
+    wrap.append(grid);
+  } else if (loos.tabel) {
+    const paarid = [];
+    for (let i = 0; i < loos.tabel.length; i += 2) paarid.push([loos.tabel[i], loos.tabel[i + 1]]);
+    wrap.append(el("section", { class: "vus-card" },
+      el("h3", { text: "Põhitabel (1. ring)" }),
+      el("ol", { class: "vus-grupp" }, paarid.map(([a, b]) =>
+        el("li", { class: a === esile || b === esile ? "vus-esile" : "" },
+          `${a || "vaba pääs"} – ${b || "vaba pääs"}`)))));
+  }
+  if ((loos.logi || []).length)
+    wrap.append(el("p", { class: "footnote" }, "Korraldaja muudatused: ",
+      loos.logi.map((l) => `${l.nimi1} ↔ ${l.nimi2}${l.pohjus ? ` (${l.pohjus})` : ""}`).join("; ")));
+  return wrap;
+}
+
+// ---------- ajakava ----------
+
+export function kuvaAjakava(loos, ajakava, seaded, { esile, valik } = {}) {
+  const mangud = Object.fromEntries(loos.mangud.map((m) => [m.id, m]));
+  const slotid = [...new Set(ajakava.map((a) => a.slot))].sort((a, b) => a - b);
+  const wrap = el("div", { class: "vus-ajakava" });
+  for (const s of slotid) {
+    const read = ajakava.filter((a) => a.slot === s).sort((a, b) => a.valjak - b.valjak);
+    wrap.append(el("section", { class: "vus-slot" },
+      el("div", { class: "vus-kell", text: kell(seaded, s) }),
+      el("div", { class: "vus-slot-read" }, read.map((a) => {
+        const m = mangud[a.id];
+        if (!m) return null;
+        const [p1, p2] = osalised(m);
+        const minu = esile && (m.p1 === esile || m.p2 === esile);
+        const rida = el(valik ? "button" : "div", {
+          class: `vus-mang${minu ? " vus-esile" : ""}${m.faas !== "grupp" ? " vus-valja" : ""}`,
+          type: valik ? "button" : null,
+          onclick: valik ? () => valik(m, a) : null,
+        },
+          el("span", { class: "vus-valjak", text: seaded.valjakud[a.valjak] || `Väljak ${a.valjak + 1}` }),
+          el("span", { class: "vus-paar" },
+            el(m.p1 ? "b" : "i", { text: p1 }), " – ", el(m.p2 ? "b" : "i", { text: p2 })),
+          el("span", { class: "vus-mang-nimi", text: m.nimi }));
+        return rida;
+      }))));
+  }
+  const viimane = slotid.length ? slotid[slotid.length - 1] : 0;
+  wrap.append(el("p", { class: "footnote", text: `Mänguaeg ${seaded.pikkus} min. Viimane mäng algab ${kell(seaded, viimane)}, lõpp umbes ${kell(seaded, viimane + 1)}.` }));
+  return wrap;
+}
+
+export function etapiInfo(e) {
+  const rida = (k, v) => (v ? [el("dt", { text: k }), el("dd", {}, v)] : []);
+  return el("dl", { class: "vus-info" },
+    rida("Kuupäev", kuupaevTekst(e.kuupaev)),
+    rida("Koht", e.koht),
+    rida("Algus", e.avalik?.seaded?.algus || e.seaded?.algus),
+    rida("Osavõtutasu", e.tasu),
+    rida("Registreerimise tähtaeg", tahtaegTekst(e.tahtaeg)),
+    rida("Osalejaid", e.osalejad ? `${e.osalejad.length}${e.max ? ` / ${e.max}` : ""}${e.ootel ? ` + ${e.ootel} ootel` : ""}` : null));
+}
+
+export function laadimine(kast) {
+  asenda(kast, el("p", { class: "muted", text: "Laen…" }));
+}
+
+export function vigaKasti(kast, e) {
+  asenda(kast, el("div", { class: "vus-card" },
+    el("p", { text: e.message || "Midagi läks valesti." }),
+    el("a", { href: `${BAAS}/vus/`, text: "Etappide juurde" })));
+}
