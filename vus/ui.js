@@ -115,8 +115,8 @@ function kahvliMang(m, { esile, seemned, aeg, finaal, vaba }) {
     const seeme = nimi && seemned ? seemned[nimi] : null;
     return el("div", { class: `br-player${!nimi && !kohatait ? " is-bye" : ""}${nimi && nimi === esile ? " vus-esile" : ""}` },
       el("span", { class: "br-name" },
-        seeme ? el("span", { class: "br-seed", text: `[${seeme}]` }) : null,
-        nimi ? el("span", { text: nimi }) : el("i", { text: kohatait ? silt(kohatait) : "vaba pääs" })));
+        nimi ? el("span", { text: nimi }) : el("i", { text: kohatait ? silt(kohatait) : "vaba pääs" }),
+        seeme ? el("span", { class: "br-seed", text: ` ${seeme}` }) : null));
   };
   if (vaba) return el("div", { class: "br-match is-faded" }, rida(vaba), rida(null));
   return el("div", { class: `br-match${finaal ? " is-final" : ""}` },
@@ -192,7 +192,7 @@ export function kuvaLoos(loos, { esile, ajakava, seaded } = {}) {
         el("ol", { class: "vus-grupp" }, g.mangijad.map((n) =>
           el("li", { class: n === esile ? "vus-esile" : "" },
             el("span", { text: n }),
-            asetus[n] ? el("span", { class: "muted small", text: asetus[n].edetabeliKoht ? ` asetus ${asetus[n].asetus}` : " uus" }) : null)))));
+            asetus[n] ? el("span", { class: "muted small", text: ` ${asetus[n].asetus}` }) : null)))));
     }
     wrap.append(grid);
   }
