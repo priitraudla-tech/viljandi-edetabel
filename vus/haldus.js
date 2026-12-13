@@ -294,6 +294,12 @@ async function loosVaade(sisu) {
   naitaKirjeldus();
   const seeme = el("input", { value: juhuslik(4), maxlength: "40" });
   const lukke = e.loos?.lukus?.length || 0;
+  const kohamangud = el("input", { type: "checkbox", checked: e.loos?.formaat === "ko" ? !!e.loos.kohamangud : true });
+  const kohamangudRida = el("label", { class: "vus-noustun" }, kohamangud,
+    el("span", { text: "Veerandfinaalide kaotajad mängivad kohtadele 5.–8. (kuni 4 mängu juurde)" }));
+  const naitaKohamangud = () => { kohamangudRida.hidden = formaat.value !== "ko"; };
+  formaat.addEventListener("change", naitaKohamangud);
+  naitaKohamangud();
   const hoia = el("input", { type: "checkbox", checked: lukke > 0 });
   const loosiNupp = el("button", {
     class: "vus-btn", type: "button", text: e.loos ? "Loosi uuesti" : "Loosi",
@@ -303,6 +309,7 @@ async function loosVaade(sisu) {
       const et = await edetabel();
       uuenda(await muuda("h-loosi", {
         id: e.id, formaat: formaat.value, seeme: seeme.value, edetabel: et.nimed, kohad: et.kohad, hoiaLukud: hoia.checked,
+        kohamangud: kohamangud.checked,
       }, status));
     },
   });
@@ -314,6 +321,7 @@ async function loosVaade(sisu) {
         el("label", { class: "admin-field" }, "Loosi seeme (avalik, loosi saab sellega korrata)", seeme),
         loosiNupp)
       : el("p", { class: "vus-hoiatus", text: "Loosimiseks on vaja vähemalt 3 osalejat." }),
+    kohamangudRida,
     lukke ? el("label", { class: "vus-noustun" }, hoia, el("span", { text: `Jäta lukustatud mängijad (${lukke}) uues loosis paika` })) : null,
     kirjeldus));
 

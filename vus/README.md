@@ -147,5 +147,9 @@ Süsteem pakub formaadi osalejate arvu järgi, korraldaja võib valida teise sob
 | 10–12 | 4 gruppi + kohamängud | 2 gruppi (10), 3 gruppi, väljalangemine |
 | 13+ | väljalangemine (põhitabel, 3. koha mäng) | 3 gruppi (≤ 15), 4 gruppi (≤ 20) |
 
+Väljalangemisel mängivad veerandfinaalide kaotajad vaikimisi kohtadele 5.–8. (poolfinaalid, 5. ja 7. koha
+mäng, kuni 4 mängu). Loosimisel saab selle linnukesega välja lülitada: siis jagavad nad 5.–8. kohta (25 p).
+Varasemate ringide kaotajad jagavad kohti alati (näiteks 9.–13. → 16 p).
+
 Asetus tuleb edetabelist loosimise hetkel, gruppidesse „maona“ (1→A, 2→B, 3→C, 4→C …), uued mängijad
 viimaseks seemnega loosi järgi. Sama seemnega loos on alati sama.

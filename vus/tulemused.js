@@ -203,9 +203,22 @@ function loppjarjestus(loos, mangud, grupid, sildid, asetus, kordaja) {
     if (k3) paar("K3", 3);
     let koht = k3 ? 5 : 3;
     // PF kaotajad on K3-s; varasemate ringide kaotajad jagavad kohti.
-    const viimane = (f?.ring || 2) - (k3 ? 2 : 1);
+    let viimane = (f?.ring || 2) - (k3 ? 2 : 1);
+    if (loos.kohamangud) {
+      // Veerandfinaalide kaotajad mängivad kohtadele 5.–8.
+      const vf = mangud.filter((m) => m.ring === viimane && !/^K/.test(m.id));
+      const pf58 = mangud.filter((m) => /^K5-PF/.test(m.id));
+      if (leia("K5")) {
+        paar("K5", koht);
+        if (leia("K7")) paar("K7", koht + 2);
+        else if (pf58[0]?.kaotaja) pane(koht + 2, koht + 2, pf58[0].kaotaja); // teine haru vaba pääsuga
+      } else if (pf58.length) paar(pf58[0].id, koht);
+      else for (const m of vf) if (m.kaotaja) pane(koht, koht, m.kaotaja); // ainult üks veerandfinaal
+      koht += vf.length;
+      viimane--;
+    }
     for (let r = viimane; r >= 1; r--) {
-      const ringis = mangud.filter((m) => m.ring === r && m.id !== "K3" && m.id !== "F");
+      const ringis = mangud.filter((m) => m.ring === r && !/^K/.test(m.id) && m.id !== "F");
       if (!ringis.length) continue;
       const lopp = koht + ringis.length - 1;
       for (const m of ringis) if (m.kaotaja) pane(koht, lopp, m.kaotaja);
@@ -305,6 +318,15 @@ export function turniirifail(etapp, s) {
     const k3 = valmis.find((m) => m.id === "K3");
     if (k3) pt.koht_3_4 = kirje(k3);
     out.pohitabel = pt;
+    const pf58 = valmis.filter((m) => /^K5-PF/.test(m.id));
+    const k5 = valmis.find((m) => m.id === "K5"), k7 = valmis.find((m) => m.id === "K7");
+    if (pf58.length || k5 || k7) {
+      out.kohamang_5_8 = {
+        poolfinaalid: pf58.map((m) => ({ ...kirje(m), match: `5-8 SF${m.id.slice(-1)}` })),
+        koht_5_6: k5 ? { ...kirje(k5), match: "5-6" } : { staatus: "ei mängitud" },
+        koht_7_8: k7 ? { ...kirje(k7), match: "7-8" } : { staatus: "ei mängitud" },
+      };
+    }
   } else {
     out.formaat = "alagrupid";
     out.alagrupid_markus = FORMAADID[loos.formaat]?.kirjeldus;

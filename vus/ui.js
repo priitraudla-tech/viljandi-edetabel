@@ -134,7 +134,7 @@ export function loosiLegend() {
 // Kohatäite silt loetavaks: „A1“ → „Grupp A 1.“, „T1-PF1 võitja“ → „PF1 võitja“
 export const silt = (s) => {
   const g = /^([A-D])(\d+)$/.exec(s || "");
-  return g ? `Grupp ${g[1]} ${g[2]}.` : String(s || "").replace(/^T\d+-/, "");
+  return g ? `Grupp ${g[1]} ${g[2]}.` : String(s || "").replace(/^T\d+-/, "").replace(/^K5-PF/, "5.–8. PF");
 };
 
 function kahvliMang(m, { esile, seemned, aeg, finaal, vaba }) {
@@ -184,12 +184,22 @@ export function kuvaKahvel(loos, { esile, ajakava, seaded } = {}) {
       esimene.push(a && b ? loos.mangud.find((m) => m.ring === 1 && m.p1 === a && m.p2 === b) : { vaba: a || b });
     }
     voorud.push({ pealkiri: loos.mangud.find((m) => m.ring === 1)?.nimi.replace(/ \d+$/, "") || "1. ring", mangud: esimene });
-    for (let r = 2; loos.mangud.some((m) => m.ring === r && m.id !== "K3"); r++) {
-      const mangud = loos.mangud.filter((m) => m.ring === r && m.id !== "K3");
+    const pohi = (m, r) => m.ring === r && !/^K/.test(m.id);
+    for (let r = 2; loos.mangud.some((m) => pohi(m, r)); r++) {
+      const mangud = loos.mangud.filter((m) => pohi(m, r));
       voorud.push({ pealkiri: mangud[0].nimi.replace(/ \d+$/, ""), mangud });
     }
     plokid.push(el("h3", { text: "Põhitabel" }), kahvel(voorud, opts));
     if (leia("K3")) plokid.push(uksik(leia("K3"), opts));
+    // Kohad 5.–8.
+    const pf58 = loos.mangud.filter((m) => /^K5-PF/.test(m.id));
+    if (pf58.length || leia("K5")) {
+      plokid.push(el("h3", { text: "Kohad 5.–8." }));
+      if (pf58.length === 2 || (pf58.length && leia("K5"))) {
+        plokid.push(kahvel([{ pealkiri: "Poolfinaal", mangud: pf58 }, { pealkiri: "5. koht", mangud: [leia("K5")] }], opts));
+      } else plokid.push(el("div", { class: "vus-uksikud" }, [...pf58, leia("K5")].filter(Boolean).map((m) => uksik(m, opts))));
+      if (leia("K7")) plokid.push(uksik(leia("K7"), opts));
+    }
   } else if (loos.formaat === "g2x") {
     plokid.push(el("h3", { text: "Väljamängud" }),
       kahvel([{ pealkiri: "Poolfinaal", mangud: [leia("PF1"), leia("PF2")] }, { pealkiri: "Finaal", mangud: [leia("F")] }], opts));

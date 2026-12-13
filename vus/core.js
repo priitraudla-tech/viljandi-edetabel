@@ -60,7 +60,7 @@ export const FORMAADID = {
   },
   ko: {
     nimi: "Väljalangemine",
-    kirjeldus: "Põhitabel asetusega: kaotaja langeb välja, poolfinaalide kaotajad mängivad 3. kohale.",
+    kirjeldus: "Põhitabel asetusega: kaotaja langeb välja, poolfinaalide kaotajad mängivad 3. kohale. Soovi korral mängivad veerandfinaalide kaotajad kohtadele 5.–8.",
     min: 4, max: 32, grupid: 0,
   },
 };
@@ -127,10 +127,12 @@ function tabeliJarjekord(suurus) {
 
 // lukud: { nimi: grupi id } gruppidega formaadis või { nimi: tabelikoht } väljalangemisel.
 // Lukustatud mängija jääb oma kohale, ülejäänud paigutatakse asetuse järgi vabadele kohtadele.
-export function loosi(asetatud, formaat, seeme, lukud = {}) {
+// valikud.kohamangud (ainult ko): veerandfinaalide kaotajad mängivad kohtadele 5.–8. (vaikimisi jah).
+export function loosi(asetatud, formaat, seeme, lukud = {}, valikud = {}) {
   const f = FORMAADID[formaat];
   if (!f) throw new Error(`Tundmatu formaat: ${formaat}`);
   const loos = { formaat, seeme, asetus: asetatud, logi: [], lukus: [] };
+  if (formaat === "ko") loos.kohamangud = valikud.kohamangud !== false;
   const n = asetatud.length;
   if (formaat === "ko") {
     let suurus = 4;
@@ -194,7 +196,7 @@ export function loosiLukud(loos, nimed) {
 }
 
 export function ehitaMangud(loos) {
-  return loos.formaat === "ko" ? tabeliMangud(loos.tabel) : grupiMangud(loos);
+  return loos.formaat === "ko" ? tabeliMangud(loos.tabel, loos.kohamangud) : grupiMangud(loos);
 }
 
 function grupiMangud(loos) {
@@ -269,11 +271,13 @@ function vooruLuhend(osalejaid) {
   return { 2: "F", 4: "PF", 8: "VF", 16: "R16" }[osalejaid] || "R32";
 }
 
-function tabeliMangud(tabel) {
+function tabeliMangud(tabel, kohamangud = false) {
   const mangud = [];
   let praegu = tabel.map((nimi) => (nimi ? { nimi } : null));
   let ring = 1;
   let poolfinaalid = [];
+  let vfRing = 0;
+  const veerandfinaalid = [];
   while (praegu.length > 1) {
     const suurus = praegu.length;
     const jargmine = [];
@@ -293,6 +297,7 @@ function tabeliMangud(tabel) {
           soltub: [a.mang, b.mang].filter(Boolean),
         });
         if (suurus === 4) poolfinaalid.push(id);
+        if (suurus === 8) { veerandfinaalid[i] = id; vfRing = ring; }
         jargmine.push({ silt: `${id} võitja`, mang: id });
       } else {
         jargmine.push(a || b); // vaba pääs
@@ -309,7 +314,33 @@ function tabeliMangud(tabel) {
       p1: null, p2: null, s1: `${x} kaotaja`, s2: `${y} kaotaja`, soltub: [x, y],
     });
   }
+  if (kohamangud && vfRing) mangud.push(...kohamangud58(veerandfinaalid, vfRing));
   return mangud;
+}
+
+// Kohad 5.–8.: VF1 ja VF2 kaotajad ning VF3 ja VF4 kaotajad mängivad poolfinaali,
+// võitjad 5.–6. ja kaotajad 7.–8. kohale. Vaba pääsu korral (VF puudub) läheb
+// paari teine kaotaja otse 5.–6. koha mängu.
+function kohamangud58(vf, vfRing) {
+  const out = [];
+  const lisa = (m) => out.push({ faas: "tabel2", p1: null, p2: null, ...m });
+  const voitjad = [], kaotajad = [];
+  for (const k of [0, 1]) {
+    const [a, b] = [vf[2 * k], vf[2 * k + 1]];
+    if (a && b) {
+      const id = `K5-PF${k + 1}`;
+      lisa({ id, ring: vfRing + 1, nimi: `5.–8. koha poolfinaal ${k + 1}`, s1: `${a} kaotaja`, s2: `${b} kaotaja`, soltub: [a, b] });
+      voitjad.push({ silt: `${id} võitja`, mang: id });
+      kaotajad.push({ silt: `${id} kaotaja`, mang: id });
+    } else if (a || b) {
+      voitjad.push({ silt: `${a || b} kaotaja`, mang: a || b });
+    }
+  }
+  if (voitjad.length === 2)
+    lisa({ id: "K5", ring: vfRing + 2, nimi: "5. koha mäng", s1: voitjad[0].silt, s2: voitjad[1].silt, soltub: voitjad.map((x) => x.mang) });
+  if (kaotajad.length === 2)
+    lisa({ id: "K7", ring: vfRing + 2, nimi: "7. koha mäng", s1: kaotajad[0].silt, s2: kaotajad[1].silt, soltub: kaotajad.map((x) => x.mang) });
+  return out;
 }
 
 const lukusta = (loos, ...nimed) => {

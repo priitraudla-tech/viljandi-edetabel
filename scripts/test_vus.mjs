@@ -258,14 +258,37 @@ console.log("tulemused: skoor, punktid, viigireegel, lõppjärjestus");
     }
   }
   kontroll(korras, "kõik formaadid 3–16: tulemustega lõppjärjestus, iga mängija üks kord");
-  const ko = core.loosi(core.aseta(nimed.slice(0, 6), nimed, "k"), "ko", "k");
-  const tk = {};
-  for (let i = 0; i < 5; i++) for (const m of T.seis(ko, tk).mangud) if (!tk[m.id] && m.p1 && m.p2) tk[m.id] = { voitja: m.p1, skoor: "6-4" };
-  const sk = T.seis(ko, tk);
-  const viis = sk.lopp.filter((x) => x.koht === 5);
-  kontroll(viis.length === 2 && viis.every((x) => x.kohtLopp === 6 && x.punktid === 28), "KO 6: veerandfinaali kaotajad jagavad 5.–6. kohta (28 p)");
-  const fk = T.turniirifail({ nimi: "3. etapp", kuupaev: "2099-01-01", loos: ko, koht: "Kaalu" }, sk);
-  kontroll(fk.turniir.etapp === 3 && fk.turniir.tarkvara === "VÜS süsteem" && fk.pohitabel.finaal.match === "F" && fk.loppjarjestus.some((x) => x.koht === "5-6"), "turniirifail: lehe vorming (pohitabel, loppjarjestus 5-6)");
+  const lopuni = (l) => {
+    const t = {};
+    for (let i = 0; i < 8; i++) for (const m of T.seis(l, t).mangud) if (!t[m.id] && m.p1 && m.p2) t[m.id] = { voitja: m.p1, skoor: "6-4" };
+    return T.seis(l, t);
+  };
+  const ko6 = (k) => core.loosi(core.aseta(nimed.slice(0, 6), nimed, "k"), "ko", "k", {}, { kohamangud: k });
+  const kohamangudeta = lopuni(ko6(false));
+  const viis = kohamangudeta.lopp.filter((x) => x.koht === 5);
+  kontroll(viis.length === 2 && viis.every((x) => x.kohtLopp === 6 && x.punktid === 28), "KO 6 kohamängudeta: veerandfinaali kaotajad jagavad 5.–6. kohta (28 p)");
+  const koos = lopuni(ko6(true));
+  kontroll(koos.lopp.map((x) => x.punktid).join() === "100,70,50,40,30,26" && ko6(true).mangud.some((m) => m.id === "K5"), "KO 6 kohamängudega: 5. koha mäng, 30 ja 26 p");
+  let koKorras = true;
+  for (let n = 4; n <= 20; n++) for (const k of [true, false]) {
+    const l = core.loosi(core.aseta(nimed.slice(0, n), nimed, "z"), "ko", "z", {}, { kohamangud: k });
+    const s = lopuni(l);
+    const aj = core.teeAjakava(l, { algus: "10:00", pikkus: 45, puhkus: 0, valjakud: ["1", "2"] });
+    if (!s.valmis || s.lopp.length !== n || new Set(s.lopp.map((x) => x.mangija)).size !== n || core.reeglid(l, aj, {}).vead.length) {
+      koKorras = false;
+      console.log(`    KO ${n} kohamangud=${k}: valmis=${s.valmis} lopp=${s.lopp.length}`);
+    }
+  }
+  kontroll(koKorras, "KO 4–20 osalejat, kohamängudega ja ilma: kõik saavad koha, ajakava kehtib");
+  const kohad = (n) => lopuni(core.loosi(core.aseta(nimed.slice(0, n), nimed, "z"), "ko", "z")).lopp.filter((x) => x.koht >= 5 && x.koht <= 8).map((x) => `${x.koht}${x.kohtLopp > x.koht ? `-${x.kohtLopp}` : ""}`).join();
+  kontroll(kohad(8) === "5,6,7,8" && kohad(16) === "5,6,7,8" && kohad(7) === "5,6,7", `kohad 5.–8.: 8 → ${kohad(8)}, 7 → ${kohad(7)}, 16 → ${kohad(16)}`);
+  const ko13 = lopuni(core.loosi(core.aseta(nimed.slice(0, 13), nimed, "z"), "ko", "z"));
+  kontroll(ko13.lopp.filter((x) => x.koht === 9).every((x) => x.kohtLopp === 13 && x.punktid === 16), "KO 13: 1/8-finaali kaotajad jagavad 9.–13. kohta");
+  const fk = T.turniirifail({ nimi: "3. etapp", kuupaev: "2099-01-01", loos: core.loosi(core.aseta(nimed.slice(0, 8), nimed, "z"), "ko", "z"), koht: "Kaalu" },
+    lopuni(core.loosi(core.aseta(nimed.slice(0, 8), nimed, "z"), "ko", "z")));
+  kontroll(fk.turniir.etapp === 3 && fk.turniir.tarkvara === "VÜS süsteem" && fk.pohitabel.finaal.match === "F"
+    && fk.kohamang_5_8.poolfinaalid.map((m) => m.match).join() === "5-8 SF1,5-8 SF2" && fk.kohamang_5_8.koht_7_8.match === "7-8",
+  "turniirifail: lehe vorming (pohitabel, kohamang_5_8)");
   const g = core.loosi(core.aseta(nimed.slice(0, 8), nimed, "g"), "g2x", "g");
   const tg = {};
   for (let i = 0; i < 6; i++) for (const m of T.seis(g, tg).mangud) if (!tg[m.id] && m.p1 && m.p2) tg[m.id] = { voitja: m.p1, skoor: "6-4" };

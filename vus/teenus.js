@@ -513,7 +513,7 @@ async function varaseimad(ctx, e) {
   return v;
 }
 
-async function hLoosi(ctx, { id, formaat, seeme, edetabel, kohad, hoiaLukud }) {
+async function hLoosi(ctx, { id, formaat, seeme, edetabel, kohad, hoiaLukud, kohamangud }) {
   const e = await laeEtapp(ctx, id);
   eiTulemusi(e);
   const nimed = jarjestatud(await ctx.repo.registreeringud(e.id)).filter((x) => x.olek === "osaleja").map((x) => x.nimi);
@@ -524,12 +524,12 @@ async function hLoosi(ctx, { id, formaat, seeme, edetabel, kohad, hoiaLukud }) {
   const lukud = hoiaLukud && e.loos?.formaat === f ? loosiLukud(e.loos, nimed) : {};
   hetk(ctx, e, e.loos ? "Uus loos" : "Loos");
   const vanaAjakava = hoiaLukud && e.loos?.formaat === f ? e.ajakava : [];
-  e.loos = loosi(aseta(nimed, edetabel || [], s, kohad), f, s, lukud);
+  e.loos = loosi(aseta(nimed, edetabel || [], s, kohad), f, s, lukud, { kohamangud: kohamangud !== false });
   e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e), vanaAjakava);
   if (e.olek !== "avaldatud") e.olek = "loositud";
   e.muudetud = true;
   const lukke = Object.keys(lukud).length;
-  logi(ctx, e, `${e.ajalugu.at(-1).tegevus}: ${FORMAADID[f].nimi}, seeme ${s}${lukke ? `, lukustatud jäid paika (${lukke})` : ""}`);
+  logi(ctx, e, `${e.ajalugu.at(-1).tegevus}: ${FORMAADID[f].nimi}${f === "ko" ? (e.loos.kohamangud ? " + kohad 5.–8." : ", kohamängudeta") : ""}, seeme ${s}${lukke ? `, lukustatud jäid paika (${lukke})` : ""}`);
   return vasta(ctx, e);
 }
 
