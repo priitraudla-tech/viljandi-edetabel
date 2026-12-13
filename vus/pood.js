@@ -40,6 +40,7 @@ async function kutsuServerit(toiming, andmed) {
   if (!r.ok) {
     const e = new Error(j.viga || "Midagi läks valesti.");
     e.kood = r.status;
+    e.andmed = j;
     throw e;
   }
   return j;
@@ -135,6 +136,7 @@ async function kutsuDemot(toiming, andmed) {
   } catch (e) {
     const v = new Error(e.message);
     v.kood = e.kood || 500;
+    v.andmed = e.andmed || {};
     throw v;
   }
 }

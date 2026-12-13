@@ -125,25 +125,72 @@ function tabeliJarjekord(suurus) {
   return j;
 }
 
-export function loosi(asetatud, formaat, seeme) {
+// lukud: { nimi: grupi id } gruppidega formaadis või { nimi: tabelikoht } väljalangemisel.
+// Lukustatud mängija jääb oma kohale, ülejäänud paigutatakse asetuse järgi vabadele kohtadele.
+export function loosi(asetatud, formaat, seeme, lukud = {}) {
   const f = FORMAADID[formaat];
   if (!f) throw new Error(`Tundmatu formaat: ${formaat}`);
-  const loos = { formaat, seeme, asetus: asetatud, logi: [] };
+  const loos = { formaat, seeme, asetus: asetatud, logi: [], lukus: [] };
+  const n = asetatud.length;
   if (formaat === "ko") {
     let suurus = 4;
-    while (suurus < asetatud.length) suurus *= 2;
-    loos.tabel = tabeliJarjekord(suurus).map((s) => (s <= asetatud.length ? asetatud[s - 1].nimi : null));
+    while (suurus < n) suurus *= 2;
+    const jrk = tabeliJarjekord(suurus);
+    loos.tabel = Array(suurus).fill(null);
+    for (const a of asetatud) {
+      const k = lukud[a.nimi];
+      if (Number.isInteger(k) && k >= 0 && k < suurus && loos.tabel[k] === null) {
+        loos.tabel[k] = a.nimi;
+        loos.lukus.push(a.nimi);
+      }
+    }
+    // Vabad kohad asetuse järjekorras: koht, kuhu läheks 1. asetus, siis 2. jne.
+    const vabad = jrk.map((sNr, i) => [sNr, i]).filter(([sNr, i]) => sNr <= n && loos.tabel[i] === null)
+      .sort((x, y) => x[0] - y[0]).map(([, i]) => i);
+    const lisaVaba = jrk.map((sNr, i) => [sNr, i]).filter(([sNr, i]) => sNr > n && loos.tabel[i] === null)
+      .sort((x, y) => x[0] - y[0]).map(([, i]) => i);
+    const kohad = [...vabad, ...lisaVaba];
+    asetatud.filter((a) => !loos.lukus.includes(a.nimi)).forEach((a, i) => { loos.tabel[kohad[i]] = a.nimi; });
   } else {
     const G = f.grupid;
     loos.grupid = Array.from({ length: G }, (_, i) => ({ id: "ABCD"[i], mangijad: [] }));
     // „Madu“: 1→A, 2→B, 3→C, 4→C, 5→B, 6→A …
-    asetatud.forEach((m, i) => {
+    const madu = asetatud.map((_, i) => {
       const r = Math.floor(i / G), c = i % G;
-      loos.grupid[r % 2 ? G - 1 - c : c].mangijad.push(m.nimi);
+      return r % 2 ? G - 1 - c : c;
     });
+    const jaanud = madu.slice();
+    for (const a of asetatud) {
+      const g = loos.grupid.findIndex((x) => x.id === lukud[a.nimi]);
+      const koht = jaanud.indexOf(g);
+      if (g < 0 || koht < 0) continue;
+      jaanud.splice(koht, 1);
+      loos.lukus.push(a.nimi);
+    }
+    let v = 0;
+    for (const a of asetatud) {
+      const g = loos.lukus.includes(a.nimi) ? loos.grupid.findIndex((x) => x.id === lukud[a.nimi]) : jaanud[v++];
+      loos.grupid[g].mangijad.push(a.nimi);
+    }
   }
   loos.mangud = ehitaMangud(loos);
   return loos;
+}
+
+// Lukustatud mängijate praegused kohad uue loosi jaoks.
+export function loosiLukud(loos, nimed) {
+  const lukud = {};
+  for (const nimi of loos?.lukus || []) {
+    if (nimed && !nimed.includes(nimi)) continue;
+    if (loos.formaat === "ko") {
+      const i = loos.tabel.indexOf(nimi);
+      if (i >= 0) lukud[nimi] = i;
+    } else {
+      const g = loos.grupid.find((x) => x.mangijad.includes(nimi));
+      if (g) lukud[nimi] = g.id;
+    }
+  }
+  return lukud;
 }
 
 export function ehitaMangud(loos) {
@@ -265,13 +312,47 @@ function tabeliMangud(tabel) {
   return mangud;
 }
 
+const lukusta = (loos, ...nimed) => {
+  loos.lukus = [...new Set([...(loos.lukus || []), ...nimed.filter(Boolean)])];
+};
+
 // Kahe mängija vahetus loosis (korraldaja käsitsi muudatus); mängud ehitatakse uuesti.
+// Mõlemad mängijad lukustuvad: uus loos jätab nad sinna, kuhu korraldaja nad pani.
 export function vaheta(loos, nimi1, nimi2, pohjus) {
   const asenda = (n) => (n === nimi1 ? nimi2 : n === nimi2 ? nimi1 : n);
   if (loos.formaat === "ko") loos.tabel = loos.tabel.map(asenda);
   else loos.grupid = loos.grupid.map((g) => ({ ...g, mangijad: g.mangijad.map(asenda) }));
   loos.mangud = ehitaMangud(loos);
   loos.logi = [...(loos.logi || []), { nimi1, nimi2, pohjus: pohjus || "" }];
+  lukusta(loos, nimi1, nimi2);
+  return loos;
+}
+
+// Mängija teise gruppi (siht.grupp) või põhitabeli kohale (siht.koht).
+// Kui tabelikohal on teine mängija, vahetavad nad kohad.
+export function liiguta(loos, nimi, siht, pohjus) {
+  if (loos.formaat === "ko") {
+    const i = loos.tabel.indexOf(nimi);
+    const j = Number(siht?.koht);
+    if (i < 0) throw new Error(`${nimi} pole tabelis.`);
+    if (!Number.isInteger(j) || j < 0 || j >= loos.tabel.length) throw new Error("Vigane tabelikoht.");
+    if (i === j) return loos;
+    const teine = loos.tabel[j];
+    [loos.tabel[i], loos.tabel[j]] = [teine, nimi];
+    lukusta(loos, nimi, teine);
+    loos.logi = [...(loos.logi || []), teine ? { nimi1: nimi, nimi2: teine, pohjus: pohjus || "" } : { nimi1: nimi, koht: j + 1, pohjus: pohjus || "" }];
+  } else {
+    const kust = loos.grupid.find((g) => g.mangijad.includes(nimi));
+    const kuhu = loos.grupid.find((g) => g.id === siht?.grupp);
+    if (!kust) throw new Error(`${nimi} pole loosis.`);
+    if (!kuhu) throw new Error("Tundmatu grupp.");
+    if (kust === kuhu) return loos;
+    kust.mangijad = kust.mangijad.filter((x) => x !== nimi);
+    kuhu.mangijad.push(nimi);
+    lukusta(loos, nimi);
+    loos.logi = [...(loos.logi || []), { nimi1: nimi, grupp: kuhu.id, pohjus: pohjus || "" }];
+  }
+  loos.mangud = ehitaMangud(loos);
   return loos;
 }
 
@@ -281,44 +362,59 @@ export const osalised = (m) => [m.p1 || m.s1, m.p2 || m.s2];
 
 // Ahne paigutus: igasse vabasse väljakuaega mäng, mille mõlemad osalised on vabad,
 // puhanud ja saabunud; eelistatakse varasemat ringi ja kauem oodanuid.
-export function teeAjakava(loos, seaded, varaseim = {}) {
+// Lukustatud kirjed (lukk: true) jäävad oma ajale ja väljakule, ülejäänu paigutatakse nende ümber.
+export function teeAjakava(loos, seaded, varaseim = {}, eelmine = []) {
   const C = seaded.valjakud.length;
   const puhkus = Number(seaded.puhkus) || 0;
   const alg = minutid(seaded.algus);
+  const mang = Object.fromEntries(loos.mangud.map((m) => [m.id, m]));
   const esimeneSlot = (nimi) => {
     const v = minutid(varaseim[nimi]);
     return v === null ? 0 : Math.max(0, Math.ceil((v - alg) / seaded.pikkus));
   };
-  const ootel = loos.mangud.slice();
-  const paik = {};
-  const viimane = {};
+  const rakud = new Set();
   const tulemus = [];
+  for (const a of eelmine || []) {
+    if (!a.lukk || !mang[a.id] || !(a.valjak >= 0 && a.valjak < C) || !(a.slot >= 0)) continue;
+    const k = `${a.slot}|${a.valjak}`;
+    if (rakud.has(k) || tulemus.some((x) => x.id === a.id)) continue;
+    rakud.add(k);
+    tulemus.push({ id: a.id, slot: a.slot, valjak: a.valjak, lukk: true });
+  }
+  const paik = Object.fromEntries(tulemus.map((a) => [a.id, a.slot]));
+  const lukuAjad = {};
+  for (const a of tulemus) for (const p of osalised(mang[a.id])) (lukuAjad[p] ||= []).push(a.slot);
+  const ootel = loos.mangud.filter((m) => !(m.id in paik));
+  const viimane = {};
   for (let slot = 0; ootel.length && slot < 400; slot++) {
     const valmis = ootel.filter((m) => {
       if ((m.soltub || []).some((d) => !(d in paik) || paik[d] + 1 + puhkus > slot)) return false;
-      return osalised(m).every((p) => slot >= esimeneSlot(p) && !(p in viimane && viimane[p] + 1 + puhkus > slot));
+      return osalised(m).every((p) => slot >= esimeneSlot(p)
+        && !(p in viimane && viimane[p] + 1 + puhkus > slot)
+        && !(lukuAjad[p] || []).some((s) => Math.abs(s - slot) <= puhkus));
     });
     const ootus = (m) => osalised(m).reduce((s, p) => s + slot - (p in viimane ? viimane[p] : -1), 0);
     valmis.sort((a, b) => a.ring - b.ring || ootus(b) - ootus(a) || loos.mangud.indexOf(a) - loos.mangud.indexOf(b));
     const hoivatud = new Set();
-    let valjak = 0;
+    const vabad = Array.from({ length: C }, (_, v) => v).filter((v) => !rakud.has(`${slot}|${v}`));
     for (const m of valmis) {
-      if (valjak >= C) break;
+      if (!vabad.length) break;
       const [a, b] = osalised(m);
       if (hoivatud.has(a) || hoivatud.has(b)) continue;
       hoivatud.add(a).add(b);
+      const valjak = vabad.shift();
       paik[m.id] = slot;
       viimane[a] = slot;
       viimane[b] = slot;
       tulemus.push({ id: m.id, slot, valjak });
-      valjak++;
       ootel.splice(ootel.indexOf(m), 1);
     }
   }
-  return tulemus;
+  return tulemus.sort((x, y) => x.slot - y.slot || x.valjak - y.valjak);
 }
 
 // Korraldaja nihutus: mäng uude aega/väljakule; kui seal on teine mäng, vahetatakse kohad.
+// Mõlemad liigutatud mängud lukustuvad.
 export function nihuta(ajakava, id, slot, valjak) {
   const see = ajakava.find((a) => a.id === id);
   if (!see) return ajakava;
@@ -326,36 +422,111 @@ export function nihuta(ajakava, id, slot, valjak) {
   if (teine) {
     teine.slot = see.slot;
     teine.valjak = see.valjak;
+    teine.lukk = true;
   }
   see.slot = slot;
   see.valjak = valjak;
+  see.lukk = true;
   return ajakava;
 }
 
-// Hoiatused pärast käsitsi muutmist: topelt mängija, järjekorra rikkumine, ajakavast puuduv mäng.
-export function kontrolli(loos, ajakava, seaded, varaseim = {}) {
+// ---------- reeglid ----------
+// vead: võimatu olukord, sellist muudatust ei lubata ja sellist kava ei saa avaldada.
+// hoiatused: lubatud, aga korraldaja peab teadlikult kinnitama.
+export function reeglid(loos, ajakava, seaded, varaseim = {}) {
+  const vead = [];
   const hoiatused = [];
-  const kus = Object.fromEntries(ajakava.map((a) => [a.id, a]));
-  for (const m of loos.mangud) if (!kus[m.id]) hoiatused.push(`${m.nimi}: ajakavas puudub`);
-  const slotiti = {};
-  for (const a of ajakava) {
-    const m = loos.mangud.find((x) => x.id === a.id);
-    if (!m) continue;
-    for (const p of osalised(m)) {
-      const k = `${a.slot}|${p}`;
-      if (slotiti[k]) hoiatused.push(`${p} mängib ${seaded ? `kell ${kell(seaded, a.slot)}` : "samal ajal"} kahes mängus korraga`);
-      slotiti[k] = true;
+  const lisa = (list, kood, tekst, mangud = []) => {
+    if (!list.some((x) => x.tekst === tekst)) list.push({ kood, tekst, mangud });
+  };
+  if (!loos) return { vead, hoiatused };
+  const mang = Object.fromEntries(loos.mangud.map((m) => [m.id, m]));
+  const C = seaded?.valjakud?.length || 0;
+  const puhkus = Number(seaded?.puhkus) || 0;
+  const aeg = (slot) => (seaded ? `kell ${kell(seaded, slot)}` : `ajal ${slot + 1}`);
+
+  // Loos
+  if (loos.grupid && loos.grupid.length > 1) {
+    const suurused = loos.grupid.map((g) => g.mangijad.length);
+    if (Math.max(...suurused) - Math.min(...suurused) > 1)
+      lisa(vead, "grupid", `Grupid on eri suurusega (${loos.grupid.map((g) => `${g.id}: ${g.mangijad.length}`).join(", ")}). Vahe võib olla kõige rohkem 1.`);
+  }
+  const koik = loos.grupid ? loos.grupid.flatMap((g) => g.mangijad) : (loos.tabel || []).filter(Boolean);
+  const topelt = koik.filter((n, i) => koik.indexOf(n) !== i);
+  for (const n of new Set(topelt)) lisa(vead, "topelt", `${n} on loosis kaks korda.`);
+  const asetus = Object.fromEntries((loos.asetus || []).map((a) => [a.nimi, a.asetus]));
+  if (loos.grupid && loos.grupid.length > 1) {
+    const G = loos.grupid.length;
+    for (const g of loos.grupid) {
+      const paremad = g.mangijad.filter((n) => asetus[n] && asetus[n] <= G);
+      if (paremad.length > 1)
+        lisa(hoiatused, "asetus", `Grupis ${g.id} on mitu esiasetatut: ${paremad.map((n) => `${n} ${asetus[n]}`).join(", ")}.`);
+    }
+  }
+  if (loos.formaat === "ko" && loos.tabel) {
+    const T = loos.tabel.length;
+    for (let i = 0; i < T; i += 2)
+      if (!loos.tabel[i] && !loos.tabel[i + 1])
+        lisa(hoiatused, "vabapaas", `Tabeli paaris ${i / 2 + 1} on kaks vaba pääsu: järgmises ringis pääseb keegi mänguta edasi.`);
+    const osa = (n, jagu) => Math.floor(loos.tabel.indexOf(n) / (T / jagu));
+    const nimi = (s) => Object.keys(asetus).find((n) => asetus[n] === s);
+    const [a1, a2] = [nimi(1), nimi(2)];
+    if (a1 && a2 && loos.tabel.includes(a1) && loos.tabel.includes(a2) && osa(a1, 2) === osa(a2, 2))
+      lisa(hoiatused, "asetus", `1. ja 2. asetus (${a1}, ${a2}) on samas tabelipooles ja võivad kohtuda enne finaali.`);
+    if (T >= 8) {
+      const neli = [1, 2, 3, 4].map(nimi).filter((n) => n && loos.tabel.includes(n));
+      for (let i = 0; i < neli.length; i++)
+        for (let j = i + 1; j < neli.length; j++)
+          if (osa(neli[i], 4) === osa(neli[j], 4))
+            lisa(hoiatused, "asetus", `${neli[i]} ${asetus[neli[i]]} ja ${neli[j]} ${asetus[neli[j]]} on samas tabeliveerandis.`);
+    }
+  }
+  if (!ajakava) return { vead, hoiatused };
+
+  // Ajakava
+  const kus = {};
+  for (const a of ajakava) if (mang[a.id]) kus[a.id] = a;
+  for (const m of loos.mangud) if (!kus[m.id]) lisa(vead, "puudub", `${m.nimi}: ajakavas puudub.`, [m.id]);
+  const rakk = {};
+  for (const a of Object.values(kus)) {
+    if (C && !(a.valjak >= 0 && a.valjak < C)) lisa(vead, "valjak", `${mang[a.id].nimi}: väljakut pole olemas.`, [a.id]);
+    const k = `${a.slot}|${a.valjak}`;
+    if (rakk[k]) lisa(vead, "rakk", `${aeg(a.slot)} on samal väljakul kaks mängu.`, [rakk[k], a.id]);
+    rakk[k] = a.id;
+  }
+  const mangijaAjad = {};
+  for (const a of Object.values(kus))
+    for (const p of osalised(mang[a.id])) (mangijaAjad[p] ||= []).push(a);
+  for (const [p, list] of Object.entries(mangijaAjad)) {
+    list.sort((x, y) => x.slot - y.slot);
+    for (let i = 1; i < list.length; i++) {
+      const vahe = list[i].slot - list[i - 1].slot;
+      if (vahe === 0) lisa(vead, "korraga", `${p} mängib ${aeg(list[i].slot)} kahes mängus korraga.`, [list[i - 1].id, list[i].id]);
+      else if (vahe < 1 + puhkus) lisa(hoiatused, "puhkus", `${p}: ${aeg(list[i - 1].slot)} ja ${aeg(list[i].slot)} järjest, puhkust pole.`, [list[i - 1].id, list[i].id]);
+    }
+  }
+  for (const a of Object.values(kus)) {
+    const m = mang[a.id];
+    for (const d of m.soltub || []) {
+      if (!kus[d]) continue;
+      if (kus[d].slot >= a.slot) lisa(vead, "jarjekord", `${m.nimi} on enne mängu „${mang[d].nimi}“, millest selle osalised selguvad.`, [d, a.id]);
+      else if (kus[d].slot + 1 + puhkus > a.slot && puhkus)
+        lisa(hoiatused, "puhkus", `${m.nimi} algab kohe pärast mängu „${mang[d].nimi}“, puhkust pole.`, [d, a.id]);
     }
     if (seaded)
       for (const p of [m.p1, m.p2]) {
         const v = minutid(varaseim[p]);
         if (p && v !== null && minutid(seaded.algus) + a.slot * seaded.pikkus < v)
-          hoiatused.push(`${p} mängib enne soovitud aega (${varaseim[p]})`);
+          lisa(hoiatused, "varaseim", `${p} mängib ${aeg(a.slot)}, aga soovis alustada kõige varem ${varaseim[p]}.`, [a.id]);
       }
-    for (const d of m.soltub || [])
-      if (kus[d] && kus[d].slot >= a.slot) hoiatused.push(`${m.nimi} on enne mängu, millest selle osalised selguvad`);
   }
-  return [...new Set(hoiatused)];
+  return { vead, hoiatused };
+}
+
+// Ühilduvus: kõik märkused tekstina.
+export function kontrolli(loos, ajakava, seaded, varaseim = {}) {
+  const r = reeglid(loos, ajakava, seaded, varaseim);
+  return [...r.vead, ...r.hoiatused].map((x) => x.tekst);
 }
 
 // ---------- kalender ----------

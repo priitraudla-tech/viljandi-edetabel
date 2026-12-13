@@ -219,7 +219,10 @@ export function kuvaLoos(loos, { esile, ajakava, seaded } = {}) {
   if (k) wrap.append(k);
   if ((loos.logi || []).length)
     wrap.append(el("p", { class: "footnote" }, "Korraldaja muudatused: ",
-      loos.logi.map((l) => `${l.nimi1} ↔ ${l.nimi2}${l.pohjus ? ` (${l.pohjus})` : ""}`).join("; ")));
+      loos.logi.map((l) => {
+        const mis = l.nimi2 ? `${l.nimi1} ↔ ${l.nimi2}` : l.grupp ? `${l.nimi1} → grupp ${l.grupp}` : `${l.nimi1} → koht ${l.koht}`;
+        return `${mis}${l.pohjus ? ` (${l.pohjus})` : ""}`;
+      }).join("; ")));
   return wrap;
 }
 

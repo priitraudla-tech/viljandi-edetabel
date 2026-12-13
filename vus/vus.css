@@ -127,3 +127,38 @@ code { font: 600 13px/1 var(--font-mono); color: var(--text); }
   .site-nav.vus-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vus-slot { grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
 }
+
+/* ---------- käsitsi tööriistad (haldus) ---------- */
+.vus-viga { margin: 12px 0; padding: 10px 14px; border-radius: var(--r-md); background: var(--down-dim); color: var(--text); font-size: 14px; box-shadow: inset 0 0 0 1px rgba(255, 138, 122, 0.45); }
+.vus-viga ul { margin: 6px 0 0; padding-left: 1.2em; }
+.vus-reeglid-ok { margin: 10px 0; color: var(--up); font-size: 14px; }
+.vus-valikuriba { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 10px 0; padding: 10px 14px; border-radius: var(--r-md); background: var(--surface-warm); box-shadow: 0 0 0 1px var(--accent); font-size: 14px; }
+.vus-chipid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.vus-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 6px 12px; border: 0; border-radius: var(--r-pill); background: var(--surface-warm); color: var(--text); font: inherit; font-size: 14px; cursor: grab; box-shadow: inset 0 0 0 1px var(--border-strong); touch-action: manipulation; }
+.vus-chip:hover { box-shadow: inset 0 0 0 1px var(--border-hover); }
+.vus-chip.valitud { background: var(--accent-dim); box-shadow: inset 0 0 0 2px var(--accent); }
+.vus-chip.tyhi { color: var(--text-3); font-style: italic; background: transparent; box-shadow: none; border: 1px dashed var(--border-strong); }
+.vus-chip .br-seed { color: var(--text-3); font-size: 12px; }
+.vus-lukk { font-size: 12px; }
+.lohisemas { opacity: 0.45; }
+.vus-sihil { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.vus-grupi-pealkiri { display: block; width: 100%; padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 1.05rem; font-weight: 700; text-align: left; cursor: pointer; }
+.vus-card.vus-siht { box-shadow: 0 0 0 1px var(--accent); }
+.vus-card.vus-siht .vus-grupi-pealkiri::after { content: "  ← tõsta siia"; color: var(--accent); font-size: 13px; font-weight: 500; }
+.vus-paarid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin-top: 12px; }
+.vus-paarikaart { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border); }
+.vus-paari-nr { min-width: 1.6em; color: var(--text-3); font-size: 12px; }
+.vus-pohjus { min-width: 240px; flex: 1; }
+.vus-kava-wrap { margin-top: 10px; }
+.vus-kava { width: 100%; border-collapse: separate; border-spacing: 4px; font-size: 13px; }
+.vus-kava th { color: var(--text-3); font-weight: 600; text-align: left; padding: 4px; }
+.vus-kava td { padding: 0; vertical-align: top; min-width: 150px; }
+.vus-kava-kell { white-space: nowrap; font-family: var(--font-mono); }
+.vus-kavamang, .vus-kavatyhi { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 58px; padding: 8px 10px; border: 0; border-radius: var(--r-sm); background: var(--surface-warm); color: var(--text); font: inherit; text-align: left; cursor: grab; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.vus-kavamang.vus-valja { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--border-strong); }
+.vus-kavamang.valitud { background: var(--accent-dim); box-shadow: inset 0 0 0 2px var(--accent); }
+.vus-kavamang.on-viga { box-shadow: inset 0 0 0 2px var(--down); }
+.vus-kavamang.on-hoiatus { box-shadow: inset 0 0 0 2px var(--warn); }
+.vus-kavamang .vus-mang-nimi { color: var(--text-3); font-size: 12px; }
+.vus-kavatyhi { background: transparent; box-shadow: inset 0 0 0 1px var(--border); color: var(--accent); font-size: 12px; align-items: center; justify-content: center; cursor: default; }
+.vus-kavatyhi.vus-siht { cursor: pointer; box-shadow: inset 0 0 0 1px var(--accent); }

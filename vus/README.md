@@ -35,6 +35,24 @@ vahetus logib välja ainult selle inimese. Rolli muutus (näiteks Pihl → `hald
 Kui registreerimine avatakse kõigile, pane `VUS_AVALIK=1`: avalikud lehed lähevad lahti, haldus jääb
 parooli taha.
 
+## Käsitsi muutmine ja reeglid
+
+Loosi ja ajakava koostab süsteem automaatselt. Haldur saab seda käsitsi muuta, reeglid kehtivad edasi.
+
+- **Loos:** lohista mängija teise mängija peale (vahetavad) või grupi pealkirjale (tõstab gruppi).
+  Telefonis puuduta mängijat ja siis sihtkohta. KO-tabelis saab mängija tõsta ka vabale kohale.
+- **Ajakava:** lohista mäng teise lahtrisse. Hõivatud lahtris vahetavad mängud kohad.
+- **Lukud (🔒):** käsitsi liigutatud mängija või mäng lukustub. „Loosi uuesti“ (linnukesega) ja
+  „Arvuta ülejäänu uuesti“ jätavad lukustatud paika ja paigutavad ülejäänu nende ümber.
+- **Reeglid** (`reeglid()` failis `core.js`):
+  - *Viga* = võimatu kava: muudatus keelatakse (422) ja vigadega kava ei saa avaldada.
+    Näited: grupid erinevad rohkem kui 1 võrra, mängija kahes mängus korraga, kaks mängu ühes lahtris,
+    kohamäng enne mängu, millest selle osalised selguvad, mäng ajakavast puudu.
+  - *Hoiatus* = lubatud, aga haldur peab kinnitama (409 → kinnitusdialoog), kinnitus läheb logisse.
+    Näited: puhkuseta järjestikused mängud, mängija soovitud varaseim aeg, mitu esiasetatut ühes grupis,
+    1. ja 2. asetus samas tabelipooles, paaris kaks vaba pääsu.
+- **Võta tagasi:** viimased 20 loosi/ajakava seisu. **Logi:** kes, mida ja millal (300 viimast).
+
 ## Kaks režiimi
 
 - **Demo** (vaikimisi, kuni andmebaas puudub): kõik töötab brauseris, andmed on ainult selles brauseris

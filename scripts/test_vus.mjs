@@ -126,6 +126,105 @@ console.log("teenus: registreerimise voog");
   kontroll(ctx.repo.d.regs.vana.email === null && ctx.repo.d.regs.vana.telefon === "", "kontaktid kustuvad 60 päeva pärast etappi");
 }
 
+console.log("core: lukud ja reeglid");
+{
+  const S = { algus: "10:00", pikkus: 45, puhkus: 0, valjakud: ["1", "2"] };
+  const as = core.aseta(nimed.slice(0, 9), nimed, "r");
+  const l = core.loosi(as, "g3", "r");
+  const lukud = { [nimed[8]]: "A" };
+  const l2 = core.loosi(core.aseta(nimed.slice(0, 9), nimed, "teine"), "g3", "teine", lukud);
+  kontroll(l2.grupid[0].mangijad.includes(nimed[8]) && l2.lukus.includes(nimed[8]), "lukustatud mängija jääb uues loosis oma gruppi");
+  kontroll(l2.grupid.map((g) => g.mangijad.length).join() === "3,3,3", "lukuga loos: grupid ikka 3 × 3");
+  const ko = core.loosi(core.aseta(nimed.slice(0, 6), nimed, "k"), "ko", "k", { [nimed[5]]: 0 });
+  kontroll(ko.tabel[0] === nimed[5] && ko.tabel.filter(Boolean).length === 6, "KO lukk: mängija jääb tabelikohale 1");
+  kontroll(JSON.stringify(core.loosiLukud(l2)) === JSON.stringify({ [nimed[8]]: "A" }), "loosiLukud loeb kohad");
+  const aj = core.teeAjakava(l, S);
+  kontroll(core.reeglid(l, aj, S).vead.length === 0, "automaatne ajakava: vigu pole");
+  const m0 = aj[0].id;
+  core.nihuta(aj, m0, 12, 0);
+  kontroll(aj.find((a) => a.id === m0).lukk, "nihutatud mäng lukustub");
+  const uus = core.teeAjakava(l, S, {}, aj);
+  kontroll(uus.find((a) => a.id === m0).slot === 12 && uus.length === l.mangud.length, "uus ajakava: lukustatud mäng jääb paika, kõik mängud olemas");
+  kontroll(uus.filter((a) => a.id.startsWith("T")).every((a) => a.slot > 12), "kohamängud lükkuvad lukustatud grupimängu järele");
+  const vahetus = core.teeAjakava(l, S);
+  core.nihuta(vahetus, vahetus[0].id, vahetus.at(-1).slot, vahetus.at(-1).valjak);
+  kontroll(core.reeglid(l, vahetus, S).vead.some((x) => x.kood === "jarjekord"), "grupimängu vahetus viimase kohamänguga = järjekorra viga");
+  kontroll(core.reeglid(l, uus, S).vead.length === 0, "lukkude ümber koostatud ajakava kehtib");
+  const halb = uus.map((a) => ({ ...a }));
+  halb[1].slot = halb[0].slot; halb[1].valjak = halb[0].valjak;
+  kontroll(core.reeglid(l, halb, S).vead.some((x) => x.kood === "rakk"), "reegel: kaks mängu samas lahtris = viga");
+  const pikk = l.mangud.filter((m) => m.p1 === nimed[0] || m.p2 === nimed[0]).map((m) => m.id);
+  const kaks = uus.map((a) => ({ ...a }));
+  const x1 = kaks.find((a) => a.id === pikk[0]), x2 = kaks.find((a) => a.id === pikk[1]);
+  x2.slot = x1.slot; x2.valjak = 1 - x1.valjak;
+  kontroll(core.reeglid(l, kaks, S).vead.some((x) => x.kood === "korraga"), "reegel: mängija kahes mängus korraga = viga");
+  const tl = core.liiguta(core.loosi(as, "g3", "r"), nimed[0], { grupp: "B" });
+  kontroll(core.reeglid(tl).vead.some((x) => x.kood === "grupid"), "reegel: grupid 2/4/3 = viga");
+  const g2 = core.loosi(core.aseta(nimed.slice(0, 8), nimed, "g"), "g2x", "g");
+  const ld = core.teeAjakava(g2, S);
+  const pf = ld.find((a) => a.id === "PF1"), viimaneGrupis = Math.max(...ld.filter((a) => g2.mangud.find((m) => m.id === a.id).faas === "grupp").map((a) => a.slot));
+  kontroll(pf.slot > viimaneGrupis, "poolfinaal on pärast gruppe");
+  pf.slot = 0;
+  kontroll(core.reeglid(g2, ld, S).vead.some((x) => x.kood === "jarjekord"), "reegel: poolfinaal enne grupimänge = viga");
+  const pl = core.liiguta(core.loosi(core.aseta(nimed.slice(0, 8), nimed, "p"), "ko", "p"), nimed[1], { koht: 1 });
+  kontroll(core.reeglid(pl).hoiatused.some((x) => x.kood === "asetus"), "reegel: 1. ja 2. asetus samas pooles = hoiatus");
+  const vp = core.loosi(core.aseta(nimed.slice(0, 6), nimed, "v"), "ko", "v");
+  const ue = vp.tabel.findIndex((x, i) => x && !vp.tabel[i ^ 1]);
+  core.liiguta(vp, vp.tabel[ue], { koht: vp.tabel.findIndex((x, i) => !x && i !== (ue ^ 1)) });
+  kontroll(core.reeglid(vp).hoiatused.some((x) => x.kood === "vabapaas"), "reegel: paaris kaks vaba pääsu = hoiatus");
+}
+
+console.log("teenus: käsitsi tööriistad");
+{
+  const ctx = { repo: malurepo(), base: "https://x", nyyd: () => tallinnaAeg(), testreziim: true, saada: async () => {}, kasutaja: { nimi: "Priit Pihl", roll: "haldur" } };
+  const h = (t, a) => kaivita(ctx, t, a, true);
+  const kood = async (f) => { try { await f(); return 200; } catch (e) { return e.kood; } };
+  const { etapp: e } = await h("h-salvesta-etapp", { nimi: "Käsitsi", kuupaev: "2099-02-10", valjakud: "V1\nV2", max: 12 });
+  for (const n of nimed.slice(0, 9)) await h("h-lisa-osaleja", { id: e.id, nimi: n });
+  await h("h-olek", { id: e.id, olek: "suletud" });
+  let x = (await h("h-loosi", { id: e.id, formaat: "g3", seeme: "s", edetabel: nimed })).etapp;
+  kontroll(x.grupid === undefined && x.loos.grupid[0].mangijad[0] === nimed[0] && x.reeglid.vead.length === 0, "loos tehtud, reeglid korras");
+  kontroll(!("ajalugu" in x) && x.tagasi && x.logi[0].kes === "Priit Pihl", "haldusvaade: tagasi-silt ja logi kes-väljaga, ajalugu peidus");
+  kontroll(await kood(() => h("h-liiguta", { id: e.id, nimi: nimed[0], grupp: "B" })) === 422, "tõstmine, mis teeb grupid 2/4 → 422");
+  kontroll((await h("h-etapp", { id: e.id })).etapp.loos.grupid[0].mangijad.includes(nimed[0]), "keelatud muudatus ei salvestunud");
+  const B5 = x.loos.grupid[1].mangijad[1];
+  kontroll(await kood(() => h("h-vaheta", { id: e.id, nimi1: nimed[0], nimi2: B5 })) === 409, "kaks esiasetatut ühte gruppi → 409 (kinnita)");
+  x = (await h("h-vaheta", { id: e.id, nimi1: nimed[0], nimi2: B5, kinnita: true, pohjus: "test" })).etapp;
+  kontroll(x.loos.grupid[1].mangijad.includes(nimed[0]) && x.loos.lukus.includes(nimed[0]) && x.loos.lukus.includes(B5), "kinnitatud vahetus tehtud, mõlemad lukus");
+  kontroll(x.reeglid.hoiatused.some((r) => r.kood === "asetus") && /kinnitas hoiatuse: Grupis B/.test(x.logi[0].tekst), "hoiatus jääb nähtavaks ja logis on kinnitus");
+  x = (await h("h-tagasi", { id: e.id })).etapp;
+  kontroll(x.loos.grupid[0].mangijad.includes(nimed[0]) && !x.loos.lukus.length, "võta tagasi taastab eelmise loosi");
+  x = (await h("h-vaheta", { id: e.id, nimi1: nimed[0], nimi2: B5, kinnita: true })).etapp;
+  x = (await h("h-loosi", { id: e.id, formaat: "g3", seeme: "muu", edetabel: nimed, hoiaLukud: true })).etapp;
+  kontroll(x.loos.grupid[1].mangijad.includes(nimed[0]) && x.loos.grupid[0].mangijad.includes(B5), "uus loos lukkudega: lukustatud jäävad paika");
+  const mangX = x.loos.mangud.filter((m) => m.p1 === nimed[2] || m.p2 === nimed[2]).map((m) => x.ajakava.find((a) => a.id === m.id));
+  const [esim, teine] = mangX.sort((a, b) => a.slot - b.slot);
+  kontroll(await kood(() => h("h-nihuta", { id: e.id, mangId: teine.id, slot: esim.slot, valjak: 1 - esim.valjak })) === 422, "nihutus, mis paneb mängija korraga kahte mängu → 422");
+  kontroll(await kood(() => h("h-nihuta", { id: e.id, mangId: esim.id, slot: 30, valjak: 0 })) === 422, "grupimäng kohamängude järele → 422");
+  const lopp = x.ajakava.at(-1);
+  const vaba = lopp.slot + 2;
+  x = (await h("h-nihuta", { id: e.id, mangId: lopp.id, slot: vaba, valjak: 0, kinnita: true })).etapp;
+  kontroll(x.ajakava.find((a) => a.id === lopp.id).lukk && x.ajakava.find((a) => a.id === lopp.id).slot === vaba, "nihutatud mäng uuel kohal ja lukus");
+  x = (await h("h-uus-ajakava", { id: e.id })).etapp;
+  kontroll(x.ajakava.find((a) => a.id === lopp.id).slot === vaba, "ajakava uuesti: lukustatud mäng jääb");
+  x = (await h("h-lukk", { id: e.id, mangId: lopp.id, lukus: false })).etapp;
+  x = (await h("h-uus-ajakava", { id: e.id })).etapp;
+  kontroll(x.ajakava.find((a) => a.id === lopp.id).slot < vaba, "luku vabastamisel paigutatakse mäng uuesti");
+  x = (await h("h-lukk", { id: e.id, koik: true })).etapp;
+  kontroll(!x.loos.lukus.length && !x.ajakava.some((a) => a.lukk), "kõik lukud maha");
+  const r = ctx.repo.d.etapid[e.id];
+  r.ajakava[1].slot = r.ajakava[0].slot; r.ajakava[1].valjak = r.ajakava[0].valjak;
+  kontroll((await h("h-etapp", { id: e.id })).etapp.reeglid.vead.length > 0, "rikutud ajakava: haldusvaates on viga");
+  kontroll(await kood(() => h("h-avalda", { id: e.id })) === 422, "vigadega ei saa avaldada");
+  await h("h-uus-ajakava", { id: e.id, lukudLahti: true });
+  kontroll(/saadeti/.test((await h("h-avalda", { id: e.id })).teade), "pärast parandust avaldamine õnnestub");
+  const lg = (await h("h-etapp", { id: e.id })).etapp.logi;
+  kontroll(lg.length >= 10 && lg.some((l) => /Avaldas/.test(l.tekst)) && lg[0].aeg >= lg.at(-1).aeg, "logis on kõik muudatused, uuemad eespool");
+  kontroll(ctx.repo.d.etapid[e.id].ajalugu.length <= 20, "ajalugu piiratud");
+  const v = (t, a) => kaivita(ctx, t, a, "vaataja");
+  kontroll(await kood(() => v("h-tagasi", { id: e.id })) === 403 && await kood(() => v("h-lukk", { id: e.id, koik: true })) === 403, "vaataja ei saa lukke ega tagasivõtmist");
+}
+
 // ---------- API + SQLite ----------
 
 function d1(db) {

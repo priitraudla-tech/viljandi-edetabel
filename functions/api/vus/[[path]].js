@@ -198,7 +198,7 @@ export async function onRequest(context) {
   try {
     return vastus(await kaivita(ctx, toiming, andmed, keegi?.roll || null));
   } catch (e) {
-    if (e.kood) return vastus({ viga: e.message }, e.kood);
+    if (e.kood) return vastus({ viga: e.message, ...(e.andmed || {}) }, e.kood);
     console.log("VÜS viga", toiming, e && e.stack);
     return vastus({ viga: "Serveri viga. Proovi hetke pärast uuesti." }, 500);
   }

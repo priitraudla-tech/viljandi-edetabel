@@ -4,16 +4,20 @@
 // Hoidla (repo) ja kirjade saatja antakse sisse kontekstiga `ctx`.
 
 import {
-  aseta, loosi, vaikeFormaat, sobivadFormaadid, FORMAADID, teeAjakava,
-  nihuta as nihutaAjakavas, vaheta as vahetaLoosis, kontrolli, kell, osalised, norm,
+  aseta, loosi, loosiLukud, vaikeFormaat, sobivadFormaadid, FORMAADID, teeAjakava, reeglid,
+  nihuta as nihutaAjakavas, vaheta as vahetaLoosis, liiguta as liigutaLoosis, kell, osalised, norm,
 } from "./core.js";
 
 export class Viga extends Error {
-  constructor(sonum, kood = 400) {
+  constructor(sonum, kood = 400, andmed = null) {
     super(sonum);
     this.kood = kood;
+    if (andmed) this.andmed = andmed;
   }
 }
+
+const AJALUGU_MAX = 20;
+const LOGI_MAX = 300;
 
 const SAILITUS_PAEVI = 60;
 
@@ -260,16 +264,19 @@ async function uusLink(ctx, { etappId, email }) {
 // ---------- korraldaja toimingud ----------
 
 function haldusEtapp(e, regs) {
+  const { ajalugu, ...ilma } = e;
+  const varaseim = Object.fromEntries(regs.filter((x) => x.olek === "osaleja" && x.varaseim).map((x) => [x.nimi, x.varaseim]));
+  const kontroll = e.loos ? reeglid(e.loos, e.ajakava, e.seaded, varaseim) : { vead: [], hoiatused: [] };
   return {
-    ...e,
+    ...ilma,
+    logi: (e.logi || []).slice(-100).reverse(),
+    tagasi: ajalugu?.length ? ajalugu[ajalugu.length - 1].tegevus : null,
+    reeglid: kontroll,
     loendus: {
       osalejaid: regs.filter((x) => x.olek === "osaleja").length,
       kinnitamata: regs.filter((x) => x.olek === "kinnitamata").length,
     },
-    hoiatused: e.loos && e.ajakava
-      ? kontrolli(e.loos, e.ajakava, e.seaded,
-        Object.fromEntries(regs.filter((x) => x.olek === "osaleja" && x.varaseim).map((x) => [x.nimi, x.varaseim])))
-      : [],
+    hoiatused: [...kontroll.vead, ...kontroll.hoiatused].map((x) => x.tekst),
     sobivad: sobivadFormaadid(regs.filter((x) => x.olek === "osaleja").length),
   };
 }
@@ -278,6 +285,44 @@ async function laeEtapp(ctx, id) {
   const e = await ctx.repo.etapp(id);
   if (!e) throw new Viga("Etappi ei leitud.", 404);
   return e;
+}
+
+// ---------- muudatuste logi, tagasivõtmine, kontroll ----------
+
+const kes = (ctx) => ctx.kasutaja?.nimi || "demo";
+
+function logi(ctx, e, tekst) {
+  e.logi = [...(e.logi || []), { aeg: new Date().toISOString(), kes: kes(ctx), tekst }].slice(-LOGI_MAX);
+}
+
+// Hetktõmmis enne loosi või ajakava muutmist, et saaks tagasi võtta.
+function hetk(ctx, e, tegevus) {
+  const koopia = (x) => (x == null ? null : JSON.parse(JSON.stringify(x)));
+  e.ajalugu = [...(e.ajalugu || []), {
+    aeg: new Date().toISOString(), kes: kes(ctx), tegevus, loos: koopia(e.loos), ajakava: koopia(e.ajakava),
+  }].slice(-AJALUGU_MAX);
+}
+
+// Käsitsi muudatus läbib reeglid: uus viga keelab muudatuse, uus hoiatus vajab kinnitust.
+function kontrolliMuudatus(enne, parast, kinnita) {
+  const uued = (list, vana) => list.filter((x) => !vana.some((y) => y.tekst === x.tekst));
+  const vead = uued(parast.vead, enne.vead).map((x) => x.tekst);
+  if (vead.length)
+    throw new Viga(`Seda ei saa teha: ${vead.slice(0, 2).join(" ")}${vead.length > 2 ? ` (+${vead.length - 2} samasugust)` : ""}`, 422, { vead });
+  const hoiatused = uued(parast.hoiatused, enne.hoiatused).map((x) => x.tekst);
+  if (hoiatused.length && !kinnita)
+    throw new Viga("Muudatus tekitab hoiatusi. Kinnita, kui see on teadlik valik.", 409, { kinnitaHoiatused: hoiatused });
+  return hoiatused;
+}
+
+async function kontrollitud(ctx, e, a, tegevus, muuda) {
+  const v = await varaseimad(ctx, e);
+  const enne = reeglid(e.loos, e.ajakava, e.seaded, v);
+  hetk(ctx, e, tegevus);
+  await muuda(v);
+  const kinnitatud = kontrolliMuudatus(enne, reeglid(e.loos, e.ajakava, e.seaded, v), a.kinnita);
+  logi(ctx, e, kinnitatud.length ? `${tegevus} (kinnitas hoiatuse: ${kinnitatud.join(" ")})` : tegevus);
+  e.muudetud = true;
 }
 
 async function vasta(ctx, e) {
@@ -343,8 +388,12 @@ async function hSalvestaEtapp(ctx, a) {
     nimi, kuupaev, koht: tekst(a.koht, 80), info: tekst(a.info, 500), tasu: tekst(a.tasu, 60),
     tahtaeg, max, seaded,
   });
-  if (e.loos) e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e));
-  if (e.loos) e.muudetud = true;
+  if (e.loos) {
+    hetk(ctx, e, "Seadete muutmine");
+    e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e), e.ajakava);
+    e.muudetud = true;
+  }
+  logi(ctx, e, a.id ? "Muutis etapi seadeid" : "Lõi etapi");
   return vasta(ctx, e);
 }
 
@@ -362,6 +411,7 @@ async function hOlek(ctx, { id, olek }) {
     throw new Viga("Loositud etappi ei saa uuesti avada. Kustuta loos, kui on vaja.");
   e.olek = olek;
   if (olek === "avatud" && e.tahtaeg && ctx.nyyd() >= e.tahtaeg) e.tahtaeg = "";
+  logi(ctx, e, { mustand: "Muutis mustandiks", avatud: "Avas registreerimise", suletud: "Sulges registreerimise" }[olek]);
   return vasta(ctx, e);
 }
 
@@ -386,6 +436,8 @@ async function hLisaOsaleja(ctx, { id, nimi, email, telefon }) {
     lisasKorraldaja: true,
   };
   await ctx.repo.salvestaReg(r);
+  logi(ctx, e, `Lisas osaleja: ${n}`);
+  await ctx.repo.salvestaEtapp(e);
   if (aadress) {
     const link = isiklikLink(ctx, token);
     await ctx.saada({
@@ -407,6 +459,11 @@ async function hMuudaOsaleja(ctx, { regId, makstud, olek }) {
     r.olek = olek;
   }
   await ctx.repo.salvestaReg(r);
+  const e = await ctx.repo.etapp(r.etappId);
+  if (e) {
+    logi(ctx, e, typeof makstud === "boolean" ? `${r.nimi}: ${makstud ? "makstud" : "maksmata"}` : `${r.nimi}: ${olek}`);
+    await ctx.repo.salvestaEtapp(e);
+  }
   return hOsalejad(ctx, { id: r.etappId });
 }
 
@@ -414,6 +471,11 @@ async function hEemalda(ctx, { regId }) {
   const r = await ctx.repo.registreering(regId);
   if (!r) throw new Viga("Osalejat ei leitud.", 404);
   await ctx.repo.kustutaReg(r.id);
+  const e = await ctx.repo.etapp(r.etappId);
+  if (e) {
+    logi(ctx, e, `Eemaldas osaleja: ${r.nimi}`);
+    await ctx.repo.salvestaEtapp(e);
+  }
   return hOsalejad(ctx, { id: r.etappId });
 }
 
@@ -423,61 +485,139 @@ async function varaseimad(ctx, e) {
   return v;
 }
 
-async function hLoosi(ctx, { id, formaat, seeme, edetabel, kohad }) {
+async function hLoosi(ctx, { id, formaat, seeme, edetabel, kohad, hoiaLukud }) {
   const e = await laeEtapp(ctx, id);
   const nimed = jarjestatud(await ctx.repo.registreeringud(e.id)).filter((x) => x.olek === "osaleja").map((x) => x.nimi);
   if (nimed.length < 3) throw new Viga("Loosimiseks on vaja vähemalt 3 osalejat.");
   const f = formaat && FORMAADID[formaat] ? formaat : vaikeFormaat(nimed.length);
   if (!sobivadFormaadid(nimed.length).includes(f)) throw new Viga(`${FORMAADID[f].nimi} ei sobi ${nimed.length} osalejale.`);
   const s = tekst(seeme, 40) || juhuslik(6);
-  e.loos = loosi(aseta(nimed, edetabel || [], s, kohad), f, s);
-  e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e));
+  const lukud = hoiaLukud && e.loos?.formaat === f ? loosiLukud(e.loos, nimed) : {};
+  hetk(ctx, e, e.loos ? "Uus loos" : "Loos");
+  const vanaAjakava = hoiaLukud && e.loos?.formaat === f ? e.ajakava : [];
+  e.loos = loosi(aseta(nimed, edetabel || [], s, kohad), f, s, lukud);
+  e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e), vanaAjakava);
   if (e.olek !== "avaldatud") e.olek = "loositud";
   e.muudetud = true;
+  const lukke = Object.keys(lukud).length;
+  logi(ctx, e, `${e.ajalugu.at(-1).tegevus}: ${FORMAADID[f].nimi}, seeme ${s}${lukke ? `, lukustatud jäid paika (${lukke})` : ""}`);
   return vasta(ctx, e);
 }
 
 async function hTuhistaLoos(ctx, { id }) {
   const e = await laeEtapp(ctx, id);
   if (e.avalik) throw new Viga("Avaldatud loosi ei saa tühistada; loosi uuesti ja avalda.");
+  hetk(ctx, e, "Loosi tühistamine");
   delete e.loos;
   delete e.ajakava;
   e.olek = "suletud";
   e.muudetud = false;
+  logi(ctx, e, "Tühistas loosi");
   return vasta(ctx, e);
 }
 
-async function hVaheta(ctx, { id, nimi1, nimi2, pohjus }) {
+async function hVaheta(ctx, a) {
+  const { id, nimi1, nimi2, pohjus } = a;
   const e = await laeEtapp(ctx, id);
   if (!e.loos) throw new Viga("Loos on tegemata.");
   if (!nimi1 || !nimi2 || nimi1 === nimi2) throw new Viga("Vali kaks erinevat mängijat.");
-  vahetaLoosis(e.loos, nimi1, nimi2, tekst(pohjus, 120));
-  e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e));
-  e.muudetud = true;
+  await kontrollitud(ctx, e, a, `Vahetas loosis: ${nimi1} ↔ ${nimi2}`, async (v) => {
+    vahetaLoosis(e.loos, nimi1, nimi2, tekst(pohjus, 120));
+    e.ajakava = teeAjakava(e.loos, e.seaded, v, e.ajakava);
+  });
   return vasta(ctx, e);
 }
 
-async function hUusAjakava(ctx, { id }) {
+async function hLiiguta(ctx, a) {
+  const { id, nimi, grupp, koht, pohjus } = a;
   const e = await laeEtapp(ctx, id);
   if (!e.loos) throw new Viga("Loos on tegemata.");
-  e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e));
-  e.muudetud = true;
+  const kuhu = e.loos.formaat === "ko" ? `tabelikohale ${Number(koht) + 1}` : `gruppi ${grupp}`;
+  await kontrollitud(ctx, e, a, `Tõstis ${nimi} ${kuhu}`, async (v) => {
+    try {
+      liigutaLoosis(e.loos, nimi, e.loos.formaat === "ko" ? { koht: Number(koht) } : { grupp }, tekst(pohjus, 120));
+    } catch (err) {
+      throw new Viga(err.message);
+    }
+    e.ajakava = teeAjakava(e.loos, e.seaded, v, e.ajakava);
+  });
   return vasta(ctx, e);
 }
 
-async function hNihuta(ctx, { id, mangId, slot, valjak }) {
+async function hUusAjakava(ctx, { id, lukudLahti }) {
+  const e = await laeEtapp(ctx, id);
+  if (!e.loos) throw new Viga("Loos on tegemata.");
+  hetk(ctx, e, lukudLahti ? "Ajakava algusest" : "Ajakava uuesti (lukud paigas)");
+  e.ajakava = teeAjakava(e.loos, e.seaded, await varaseimad(ctx, e), lukudLahti ? [] : e.ajakava);
+  e.muudetud = true;
+  logi(ctx, e, e.ajalugu.at(-1).tegevus);
+  return vasta(ctx, e);
+}
+
+async function hNihuta(ctx, a) {
+  const { id, mangId, slot, valjak } = a;
   const e = await laeEtapp(ctx, id);
   if (!e.ajakava) throw new Viga("Ajakava on tegemata.");
   const s = Number(slot), v = Number(valjak);
   if (!(s >= 0 && s < 60) || !(v >= 0 && v < e.seaded.valjakud.length)) throw new Viga("Vigane aeg või väljak.");
-  nihutaAjakavas(e.ajakava, mangId, s, v);
-  e.muudetud = true;
+  const m = e.loos.mangud.find((x) => x.id === mangId);
+  if (!m) throw new Viga("Mängu ei leitud.", 404);
+  await kontrollitud(ctx, e, a, `Nihutas: ${m.nimi} → ${kell(e.seaded, s)}, ${e.seaded.valjakud[v]}`, async () => {
+    nihutaAjakavas(e.ajakava, mangId, s, v);
+  });
+  return vasta(ctx, e);
+}
+
+// Lukk ühele mängule (ajakavas) või mängijale (loosis); lukud: false vabastab kõik.
+async function hLukk(ctx, { id, mangId, nimi, lukus, koik }) {
+  const e = await laeEtapp(ctx, id);
+  if (!e.loos) throw new Viga("Loos on tegemata.");
+  hetk(ctx, e, "Lukud");
+  if (koik) {
+    e.loos.lukus = [];
+    for (const x of e.ajakava || []) delete x.lukk;
+    logi(ctx, e, "Vabastas kõik lukud");
+  } else if (mangId) {
+    const x = (e.ajakava || []).find((y) => y.id === mangId);
+    if (!x) throw new Viga("Mängu ei leitud.", 404);
+    if (lukus) x.lukk = true;
+    else delete x.lukk;
+    logi(ctx, e, `${lukus ? "Lukustas" : "Vabastas"} mängu ${e.loos.mangud.find((m) => m.id === mangId)?.nimi || mangId}`);
+  } else if (nimi) {
+    const list = new Set(e.loos.lukus || []);
+    if (lukus) list.add(nimi);
+    else list.delete(nimi);
+    e.loos.lukus = [...list];
+    logi(ctx, e, `${lukus ? "Lukustas" : "Vabastas"} mängija ${nimi}`);
+  }
+  return vasta(ctx, e);
+}
+
+async function hTagasi(ctx, { id }) {
+  const e = await laeEtapp(ctx, id);
+  const h = (e.ajalugu || []).pop();
+  if (!h) throw new Viga("Pole midagi tagasi võtta.");
+  if (!h.loos && e.avalik) throw new Viga("Avaldatud etapil peab loos alles jääma.");
+  if (h.loos) {
+    e.loos = h.loos;
+    e.ajakava = h.ajakava;
+    e.olek = e.avalik ? "avaldatud" : "loositud";
+  } else {
+    delete e.loos;
+    delete e.ajakava;
+    e.olek = "suletud";
+  }
+  e.muudetud = !!e.avalik || !!e.loos;
+  logi(ctx, e, `Võttis tagasi: ${h.tegevus}`);
   return vasta(ctx, e);
 }
 
 async function hAvalda(ctx, { id }) {
   const e = await laeEtapp(ctx, id);
   if (!e.loos || !e.ajakava) throw new Viga("Loos ja ajakava on tegemata.");
+  const kontroll = reeglid(e.loos, e.ajakava, e.seaded, await varaseimad(ctx, e));
+  if (kontroll.vead.length)
+    throw new Viga(`Enne avaldamist paranda: ${kontroll.vead.map((x) => x.tekst).join(" ")}`, 422, { vead: kontroll.vead.map((x) => x.tekst) });
   const esimest = !e.avalik;
   e.avalik = {
     loos: JSON.parse(JSON.stringify(e.loos)),
@@ -487,6 +627,7 @@ async function hAvalda(ctx, { id }) {
   };
   e.olek = "avaldatud";
   e.muudetud = false;
+  logi(ctx, e, esimest ? "Avaldas loosi ja ajakava" : "Avaldas muudatused");
   await ctx.repo.salvestaEtapp(e);
   let saadetud = 0;
   for (const r of await ctx.repo.registreeringud(e.id)) {
@@ -534,6 +675,9 @@ export const TOIMINGUD = {
   "h-vaheta": [hVaheta, 2],
   "h-uus-ajakava": [hUusAjakava, 2],
   "h-nihuta": [hNihuta, 2],
+  "h-liiguta": [hLiiguta, 2],
+  "h-lukk": [hLukk, 2],
+  "h-tagasi": [hTagasi, 2],
   "h-avalda": [hAvalda, 2],
 };
 

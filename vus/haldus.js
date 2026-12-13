@@ -1,15 +1,15 @@
 // Korraldaja töölaud: etapid, osalejad, loos ja ajakava.
 
 import { kutsu, edetabel, BAAS } from "./pood.js";
-import { FORMAADID, vaikeFormaat, kell } from "./core.js";
+import { FORMAADID, vaikeFormaat, kell, osalised } from "./core.js";
 import { juhuslik } from "./teenus.js";
 import {
-  $, el, asenda, OLEK, REG_OLEK, margis, teade, demoRiba, kuvaLoos, kuvaAjakava, loosiLegend, laadimine, vigaKasti,
+  $, el, asenda, OLEK, REG_OLEK, margis, teade, demoRiba, kuvaLoos, kuvaKahvel, kuvaAjakava, loosiLegend, laadimine, vigaKasti,
   kuupaevTekst,
 } from "./ui.js";
 
 const vaade = $("#vaade");
-const olek = { etapid: [], etapp: null, osalejad: [], tab: "osalejad" };
+const olek = { etapid: [], etapp: null, osalejad: [], tab: "osalejad", valitud: null };
 let info;
 // Vaataja näeb kõike, aga muutmise nupud on peidus (server keelab niikuinii).
 let saabMuuta = true;
@@ -28,6 +28,30 @@ const toiming = async (nimi, andmed, status) => {
     throw err;
   }
 };
+
+// Loosi ja ajakava muudatused: server kontrollib reegleid.
+// 422 = muudatus tekitaks vea (keelatud), 409 = hoiatus, mille korraldaja võib teadlikult kinnitada.
+async function muuda(nimi, andmed, status) {
+  try {
+    return await kutsu(nimi, andmed);
+  } catch (err) {
+    if (err.kood === 401 && info?.reziim === "live") {
+      location.reload();
+      return null;
+    }
+    const h = err.andmed?.kinnitaHoiatused;
+    if (err.kood === 409 && h) {
+      if (confirm(`See muudatus tekitab hoiatuse:\n\n${h.map((x) => `• ${x}`).join("\n")}\n\nKas teed muudatuse ikkagi?`))
+        return muuda(nimi, { ...andmed, kinnita: true }, status);
+      return null;
+    }
+    if (status) {
+      teade(status, err.message, "error");
+      status.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else alert(err.message);
+    return null;
+  }
+}
 
 // ---------- etappide nimekiri ----------
 
@@ -65,6 +89,8 @@ async function ava(id, tab) {
 }
 
 function uuenda(v) {
+  if (!v) return;
+  olek.valitud = null;
   if (v.etapp) olek.etapp = v.etapp;
   if (v.osalejad) olek.osalejad = v.osalejad;
   kuvaEtapp();
@@ -78,7 +104,8 @@ function kuvaEtapp() {
       class: `vus-btn ${liik}`, type: "button", text: tekst,
       onclick: async () => {
         if (kinnitus && !confirm(kinnitus)) return;
-        const v = await toiming(nimi, { id: e.id, ...andmed }, status);
+        const v = await muuda(nimi, { id: e.id, ...andmed }, status);
+        if (!v) return;
         uuenda(v);
         if (v.teade) teade($(".vus-tegevus .admin-status"), v.teade, "ok");
       },
@@ -89,11 +116,18 @@ function kuvaEtapp() {
   } else if (e.olek === "mustand") tegevused.push(nupp("Ava registreerimine", "h-olek", { olek: "avatud" }));
   else if (e.olek === "avatud") tegevused.push(nupp("Sulge registreerimine", "h-olek", { olek: "suletud" }, "ghost", "Sulgeda registreerimine praegu?"));
   else if (e.olek === "suletud" && !e.loos) tegevused.push(nupp("Ava registreerimine uuesti", "h-olek", { olek: "avatud" }, "ghost"));
-  if (saabMuuta && e.loos && (e.muudetud || !e.avalik))
-    tegevused.push(nupp(e.avalik ? "Avalda muudatused" : "Avalda loos ja ajakava", "h-avalda", {}, "",
-      `Avaldada loos ja ajakava? Kõik osalejad saavad kirja (${e.loendus.osalejaid}).`));
+  if (saabMuuta && e.loos && (e.muudetud || !e.avalik)) {
+    const avalda = nupp(e.avalik ? "Avalda muudatused" : "Avalda loos ja ajakava", "h-avalda", {}, "",
+      `Avaldada loos ja ajakava? Kõik osalejad saavad kirja (${e.loendus.osalejaid}).`);
+    if (e.reeglid?.vead?.length) {
+      avalda.disabled = true;
+      avalda.title = "Enne avaldamist paranda reeglite vead (vt Loos või Ajakava).";
+    }
+    tegevused.push(avalda);
+  }
+  if (saabMuuta && e.tagasi) tegevused.push(nupp(`↶ Võta tagasi: ${e.tagasi}`, "h-tagasi", {}, "ghost"));
 
-  const tabid = [["osalejad", `Osalejad (${e.loendus.osalejaid})`], ["loos", "Loos"], ["ajakava", "Ajakava"], ["seaded", "Seaded"]];
+  const tabid = [["osalejad", `Osalejad (${e.loendus.osalejaid})`], ["loos", "Loos"], ["ajakava", "Ajakava"], ["seaded", "Seaded"], ["logi", "Logi"]];
   const sisu = el("div");
   asenda(vaade, 
     el("p", {}, el("a", { href: "#", text: "← Kõik etapid", onclick: (ev) => { ev.preventDefault(); nimekiri(); } })),
@@ -109,11 +143,11 @@ function kuvaEtapp() {
       el("div", { class: "tabs", role: "group", "aria-label": "Etapi vaade" }, tabid.map(([id, t]) =>
         el("button", {
           class: `tab${olek.tab === id ? " active" : ""}`, type: "button", "aria-pressed": String(olek.tab === id), text: t,
-          onclick: () => { olek.tab = id; kuvaEtapp(); },
+          onclick: () => { olek.tab = id; olek.valitud = null; kuvaEtapp(); },
         })))),
     sisu,
   );
-  ({ osalejad: osalejadVaade, loos: loosVaade, ajakava: ajakavaVaade, seaded: () => seadeVorm(e, sisu) })[olek.tab](sisu);
+  ({ osalejad: osalejadVaade, loos: loosVaade, ajakava: ajakavaVaade, seaded: () => seadeVorm(e, sisu), logi: logiVaade })[olek.tab](sisu);
 }
 
 // ---------- osalejad ----------
@@ -178,6 +212,61 @@ async function osalejadVaade(sisu) {
     kuiMuuta(lisa), status);
 }
 
+// ---------- reeglid, valik ja lohistamine ----------
+
+// Vead (punane) keelavad avaldamise, hoiatused (kollane) on teadlikud valikud.
+function reegliPaneel(e) {
+  const { vead, hoiatused } = e.reeglid || { vead: [], hoiatused: [] };
+  if (!vead.length && !hoiatused.length)
+    return el("p", { class: "vus-reeglid-ok", text: "✓ Reeglid on täidetud." });
+  return el("div", {},
+    vead.length ? el("div", { class: "vus-viga" }, el("b", { text: "Vead (enne avaldamist paranda):" }),
+      el("ul", {}, vead.map((x) => el("li", { text: x.tekst })))) : null,
+    hoiatused.length ? el("div", { class: "vus-hoiatus" }, el("b", { text: "Hoiatused:" }),
+      el("ul", {}, hoiatused.map((x) => el("li", { text: x.tekst })))) : null);
+}
+
+const margitud = (e) => {
+  const v = new Set(), h = new Set();
+  for (const x of e.reeglid?.vead || []) x.mangud.forEach((id) => v.add(id));
+  for (const x of e.reeglid?.hoiatused || []) x.mangud.forEach((id) => h.add(id));
+  return { v, h };
+};
+
+// Lohistamine arvutis (HTML5 drag & drop); telefonis toimib sama asi kahe puudutusega.
+function lohistatav(elem, andmed) {
+  elem.draggable = true;
+  elem.addEventListener("dragstart", (ev) => {
+    ev.dataTransfer.setData("text/plain", JSON.stringify(andmed));
+    ev.dataTransfer.effectAllowed = "move";
+    elem.classList.add("lohisemas");
+  });
+  elem.addEventListener("dragend", () => elem.classList.remove("lohisemas"));
+}
+function sihtmark(elem, kukkus) {
+  elem.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    elem.classList.add("vus-sihil");
+  });
+  elem.addEventListener("dragleave", () => elem.classList.remove("vus-sihil"));
+  elem.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    elem.classList.remove("vus-sihil");
+    try {
+      kukkus(JSON.parse(ev.dataTransfer.getData("text/plain")));
+    } catch (err) {
+      // võõras lohistus
+    }
+  });
+}
+
+function valikuRiba(tekst, nupud) {
+  return el("div", { class: "vus-valikuriba", role: "status" },
+    el("span", {}, el("b", { text: "Valitud: " }), tekst),
+    el("div", { class: "vus-nupurida", style: "margin:0" }, nupud,
+      el("button", { class: "vus-btn ghost small", type: "button", text: "Tühista valik", onclick: () => { olek.valitud = null; kuvaEtapp(); } })));
+}
+
 // ---------- loos ----------
 
 async function loosVaade(sisu) {
@@ -196,14 +285,17 @@ async function loosVaade(sisu) {
   formaat.addEventListener("change", naitaKirjeldus);
   naitaKirjeldus();
   const seeme = el("input", { value: juhuslik(4), maxlength: "40" });
+  const lukke = e.loos?.lukus?.length || 0;
+  const hoia = el("input", { type: "checkbox", checked: lukke > 0 });
   const loosiNupp = el("button", {
     class: "vus-btn", type: "button", text: e.loos ? "Loosi uuesti" : "Loosi",
     disabled: !e.sobivad.length || ["avatud", "mustand"].includes(e.olek),
     onclick: async () => {
-      if (e.loos && !confirm("Uus loos asendab praeguse loosi ja ajakava. Jätkata?")) return;
+      if (e.loos && !confirm(hoia.checked && lukke ? "Uus loos: lukustatud mängijad jäävad paika, ülejäänud loositakse uuesti. Jätkata?" : "Uus loos asendab praeguse loosi ja ajakava. Jätkata?")) return;
       const et = await edetabel();
-      uuenda(await toiming("h-loosi", { id: e.id, formaat: formaat.value, seeme: seeme.value, edetabel: et.nimed, kohad: et.kohad }, status));
-      olek.tab = "loos";
+      uuenda(await muuda("h-loosi", {
+        id: e.id, formaat: formaat.value, seeme: seeme.value, edetabel: et.nimed, kohad: et.kohad, hoiaLukud: hoia.checked,
+      }, status));
     },
   });
   if (saabMuuta) blokk.push(el("section", { class: "vus-card vus-vorm" },
@@ -214,34 +306,110 @@ async function loosVaade(sisu) {
         el("label", { class: "admin-field" }, "Loosi seeme (avalik, loosi saab sellega korrata)", seeme),
         loosiNupp)
       : el("p", { class: "vus-hoiatus", text: "Loosimiseks on vaja vähemalt 3 osalejat." }),
+    lukke ? el("label", { class: "vus-noustun" }, hoia, el("span", { text: `Jäta lukustatud mängijad (${lukke}) uues loosis paika` })) : null,
     kirjeldus));
 
   if (e.loos) {
-    const nimed = (e.loos.asetus || []).map((a) => a.nimi);
-    const v1 = el("select", {}, nimed.map((x) => el("option", { value: x, text: x })));
-    const v2 = el("select", {}, nimed.map((x, i) => el("option", { value: x, text: x, selected: i === 1 })));
-    const pohjus = el("input", { placeholder: "nt sama perekond", maxlength: "120" });
-    blokk.push(
-      el("h2", { text: "Loosi tulemus" }), kuvaLoos(e.loos, { ajakava: e.ajakava, seaded: e.seaded }),
-      ...kuiMuuta(el("h3", { style: "margin-top:20px", text: "Vaheta kaks mängijat" }),
-      el("div", { class: "vus-vali vus-card" },
-        el("label", { class: "admin-field" }, "Mängija", v1),
-        el("label", { class: "admin-field" }, "Mängija", v2),
-        el("label", { class: "admin-field" }, "Põhjus (näha avalikult)", pohjus),
-        el("button", {
-          class: "vus-btn ghost", type: "button", text: "Vaheta",
-          onclick: async () => uuenda(await toiming("h-vaheta", { id: e.id, nimi1: v1.value, nimi2: v2.value, pohjus: pohjus.value }, status)),
-        }))),
-      saabMuuta && !e.avalik ? el("div", { class: "vus-nupurida" }, el("button", {
+    blokk.push(el("h2", { text: "Loosi tulemus" }), reegliPaneel(e));
+    if (saabMuuta) {
+      blokk.push(el("p", { class: "muted small", text: e.loos.formaat === "ko"
+        ? "Tõsta mängijat: lohista ta teisele kohale või puuduta mängijat ja siis sihtkohta. Kohal olev mängija vahetab koha. 🔒 = jääb uues loosis paika."
+        : "Tõsta mängijat: lohista ta teise mängija peale (vahetavad) või grupi pealkirjale (tõstab gruppi). Telefonis puuduta mängijat ja siis sihtkohta. 🔒 = jääb uues loosis paika." }));
+      blokk.push(loosiRedaktor(e, status));
+      const k = kuvaKahvel(e.loos, { ajakava: e.ajakava, seaded: e.seaded });
+      if (k) blokk.push(k);
+    } else {
+      blokk.push(kuvaLoos(e.loos, { ajakava: e.ajakava, seaded: e.seaded }));
+    }
+    if (saabMuuta && !e.avalik)
+      blokk.push(el("div", { class: "vus-nupurida" }, el("button", {
         class: "vus-btn ohtlik small", type: "button", text: "Tühista loos",
         onclick: async () => {
           if (!confirm("Tühistada loos ja ajakava?")) return;
-          uuenda(await toiming("h-tuhista-loos", { id: e.id }, status));
+          uuenda(await muuda("h-tuhista-loos", { id: e.id }, status));
         },
-      })) : null,
-      loosiLegend());
+      })));
+    blokk.push(loosiLegend());
   }
   asenda(sisu, ...blokk, status);
+}
+
+function loosiRedaktor(e, status) {
+  const loos = e.loos;
+  const seemned = Object.fromEntries((loos.asetus || []).map((a) => [a.nimi, a.asetus]));
+  const lukus = new Set(loos.lukus || []);
+  const valitud = olek.valitud?.tyyp === "mangija" ? olek.valitud.nimi : null;
+  const pohjus = el("input", { placeholder: "nt sama klubi", maxlength: "120" });
+
+  const vaheta = async (a, b) => uuenda(await muuda("h-vaheta", { id: e.id, nimi1: a, nimi2: b, pohjus: pohjus.value }, status));
+  const tosta = async (nimi, siht) => uuenda(await muuda("h-liiguta", { id: e.id, nimi, ...siht, pohjus: pohjus.value }, status));
+  const lukk = async (nimi, kas) => uuenda(await muuda("h-lukk", { id: e.id, nimi, lukus: kas }, status));
+
+  const chip = (nimi, sihtKoht) => {
+    const b = el("button", {
+      class: `vus-chip${nimi === valitud ? " valitud" : ""}`, type: "button",
+      "aria-pressed": String(nimi === valitud),
+      onclick: () => {
+        if (!valitud) { olek.valitud = { tyyp: "mangija", nimi }; kuvaEtapp(); return; }
+        if (valitud === nimi) { olek.valitud = null; kuvaEtapp(); return; }
+        if (sihtKoht !== undefined) tosta(valitud, { koht: sihtKoht });
+        else vaheta(valitud, nimi);
+      },
+    },
+      lukus.has(nimi) ? el("span", { class: "vus-lukk", title: "Lukustatud", text: "🔒" }) : null,
+      el("span", { text: nimi }),
+      seemned[nimi] ? el("span", { class: "br-seed", text: ` ${seemned[nimi]}` }) : null);
+    lohistatav(b, { nimi });
+    sihtmark(b, (d) => {
+      if (!d.nimi || d.nimi === nimi) return;
+      if (sihtKoht !== undefined) tosta(d.nimi, { koht: sihtKoht });
+      else vaheta(d.nimi, nimi);
+    });
+    return b;
+  };
+
+  let sisu;
+  if (loos.formaat === "ko") {
+    const paarid = [];
+    for (let i = 0; i < loos.tabel.length; i += 2) {
+      const koht = (j) => {
+        const nimi = loos.tabel[j];
+        if (nimi) return chip(nimi, j);
+        const tyhi = el("button", {
+          class: "vus-chip tyhi", type: "button", text: "vaba pääs",
+          onclick: () => { if (valitud) tosta(valitud, { koht: j }); },
+        });
+        sihtmark(tyhi, (d) => d.nimi && tosta(d.nimi, { koht: j }));
+        return tyhi;
+      };
+      paarid.push(el("div", { class: "vus-paarikaart" },
+        el("span", { class: "vus-paari-nr", text: String(i / 2 + 1) }), koht(i), el("span", { class: "muted", text: "–" }), koht(i + 1)));
+    }
+    sisu = el("div", { class: "vus-paarid" }, paarid);
+  } else {
+    sisu = el("div", { class: "vus-grupid" }, loos.grupid.map((g) => {
+      const pealkiri = el("button", {
+        class: "vus-grupi-pealkiri", type: "button", text: loos.grupid.length === 1 ? "Osalejad" : `Grupp ${g.id}`,
+        onclick: () => { if (valitud && !g.mangijad.includes(valitud)) tosta(valitud, { grupp: g.id }); },
+      });
+      const kaart = el("section", { class: `vus-card${valitud && !g.mangijad.includes(valitud) ? " vus-siht" : ""}` },
+        pealkiri,
+        el("div", { class: "vus-chipid" }, g.mangijad.map((nimi) => chip(nimi))));
+      sihtmark(pealkiri, (d) => d.nimi && !g.mangijad.includes(d.nimi) && tosta(d.nimi, { grupp: g.id }));
+      return kaart;
+    }));
+  }
+  return el("div", {},
+    valitud ? valikuRiba(valitud, [
+      el("button", { class: "vus-btn ghost small", type: "button", text: lukus.has(valitud) ? "Vabasta lukk" : "🔒 Lukusta", onclick: () => lukk(valitud, !lukus.has(valitud)) }),
+    ]) : null,
+    sisu,
+    el("div", { class: "vus-vali", style: "margin-top:10px" },
+      el("label", { class: "admin-field vus-pohjus" }, "Muudatuse põhjus (valikuline, näha avalikult)", pohjus),
+      lukus.size ? el("button", {
+        class: "vus-btn ghost small", type: "button", text: `Vabasta kõik lukud (${lukus.size + (e.ajakava || []).filter((a) => a.lukk).length})`,
+        onclick: async () => uuenda(await muuda("h-lukk", { id: e.id, koik: true }, status)),
+      }) : null));
 }
 
 // ---------- ajakava ----------
@@ -253,40 +421,104 @@ function ajakavaVaade(sisu) {
     asenda(sisu, el("p", { class: "muted", text: "Ajakava tekib pärast loosimist." }));
     return;
   }
-  const paneel = el("div");
-  const valik = (m, a) => {
-    const viimane = Math.max(...e.ajakava.map((x) => x.slot)) + 3;
-    const aeg = el("select", {}, Array.from({ length: viimane + 1 }, (_, s) =>
-      el("option", { value: String(s), text: kell(e.seaded, s), selected: s === a.slot })));
-    const valjak = el("select", {}, e.seaded.valjakud.map((v, i) => el("option", { value: String(i), text: v, selected: i === a.valjak })));
-    asenda(paneel, el("div", { class: "vus-card vus-vali", style: "margin:12px 0" },
-      el("p", { style: "flex-basis:100%;margin:0" }, el("b", { text: m.nimi }), `: ${m.p1 || m.s1} – ${m.p2 || m.s2}`),
-      el("label", { class: "admin-field" }, "Uus aeg", aeg),
-      el("label", { class: "admin-field" }, "Väljak", valjak),
+  const info = el("p", { class: "muted", text: `Algus ${e.seaded.algus}, mänguaeg ${e.seaded.pikkus} min, puhkus ${e.seaded.puhkus} mänguaega, väljakud: ${e.seaded.valjakud.join(", ")}.${saabMuuta ? " Muuda neid vahekaardil „Seaded“." : ""}` });
+  if (!saabMuuta) {
+    asenda(sisu, info, reegliPaneel(e), kuvaAjakava(e.loos, e.ajakava, e.seaded), loosiLegend());
+    return;
+  }
+  const lukke = e.ajakava.filter((a) => a.lukk).length;
+  asenda(sisu,
+    info,
+    reegliPaneel(e),
+    el("div", { class: "vus-nupurida" },
       el("button", {
-        class: "vus-btn", type: "button", text: "Nihuta",
-        onclick: async () => uuenda(await toiming("h-nihuta", { id: e.id, mangId: m.id, slot: Number(aeg.value), valjak: Number(valjak.value) }, status)),
+        class: "vus-btn ghost", type: "button", text: lukke ? `Arvuta ülejäänu uuesti (🔒 ${lukke} jäävad)` : "Koosta ajakava uuesti",
+        onclick: async () => uuenda(await muuda("h-uus-ajakava", { id: e.id }, status)),
       }),
-      el("button", { class: "vus-btn ghost", type: "button", text: "Loobu", onclick: () => asenda(paneel) }),
-      el("p", { class: "muted small", style: "flex-basis:100%;margin:0", text: "Kui valitud ajal ja väljakul on teine mäng, vahetavad need kohad." })));
-    paneel.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  };
-  asenda(sisu, 
-    el("p", { class: "muted", text: `Algus ${e.seaded.algus}, mänguaeg ${e.seaded.pikkus} min, puhkus ${e.seaded.puhkus} mänguaega, väljakud: ${e.seaded.valjakud.join(", ")}.${saabMuuta ? " Muuda neid vahekaardil „Seaded“." : ""}` }),
-    e.hoiatused.length ? el("div", { class: "vus-hoiatus" }, "Kontrolli ajakava:", el("ul", {}, e.hoiatused.map((h) => el("li", { text: h })))) : null,
-    kuiMuuta(el("div", { class: "vus-nupurida" },
-      el("button", {
-        class: "vus-btn ghost", type: "button", text: "Koosta ajakava uuesti",
+      lukke ? el("button", {
+        class: "vus-btn ghost", type: "button", text: "Algusest, lukud maha",
         onclick: async () => {
-          if (!confirm("Koostada ajakava uuesti? Käsitsi nihutused kaovad.")) return;
-          uuenda(await toiming("h-uus-ajakava", { id: e.id }, status));
+          if (!confirm("Koostada ajakava algusest? Kõik käsitsi paigutused kaovad.")) return;
+          uuenda(await muuda("h-uus-ajakava", { id: e.id, lukudLahti: true }, status));
         },
-      }))),
+      }) : null),
     status,
-    kuiMuuta(el("p", { class: "muted small", text: "Mängu nihutamiseks klõpsa sellel." })),
-    paneel,
-    kuvaAjakava(e.loos, e.ajakava, e.seaded, saabMuuta ? { valik } : {}),
+    el("p", { class: "muted small", text: "Lohista mäng teise lahtrisse või puuduta mängu ja siis sihtlahtrit. Hõivatud lahtris vahetavad mängud kohad. Käsitsi liigutatud mäng lukustub (🔒) ja jääb uuesti arvutamisel paika." }),
+    ajakavaRedaktor(e, status),
     loosiLegend());
+}
+
+function ajakavaRedaktor(e, status) {
+  const mang = Object.fromEntries(e.loos.mangud.map((m) => [m.id, m]));
+  const C = e.seaded.valjakud.length;
+  const viimane = Math.max(0, ...e.ajakava.map((a) => a.slot));
+  const rakk = Object.fromEntries(e.ajakava.map((a) => [`${a.slot}|${a.valjak}`, a]));
+  const valitud = olek.valitud?.tyyp === "mang" ? olek.valitud.id : null;
+  const { v, h } = margitud(e);
+  const nihuta = async (mangId, slot, valjak) =>
+    uuenda(await muuda("h-nihuta", { id: e.id, mangId, slot, valjak }, status));
+  const lukk = async (mangId, kas) => uuenda(await muuda("h-lukk", { id: e.id, mangId, lukus: kas }, status));
+
+  const read = [];
+  for (let s = 0; s <= viimane + 2; s++) {
+    const lahtrid = [];
+    for (let k = 0; k < C; k++) {
+      const a = rakk[`${s}|${k}`];
+      const siht = () => { if (valitud && (!a || a.id !== valitud)) nihuta(valitud, s, k); };
+      let sisu;
+      if (a && mang[a.id]) {
+        const m = mang[a.id];
+        const [p1, p2] = osalised(m);
+        sisu = el("button", {
+          class: `vus-kavamang${m.faas !== "grupp" ? " vus-valja" : ""}${a.id === valitud ? " valitud" : ""}${v.has(a.id) ? " on-viga" : h.has(a.id) ? " on-hoiatus" : ""}`,
+          type: "button", "aria-pressed": String(a.id === valitud),
+          onclick: () => {
+            if (!valitud) { olek.valitud = { tyyp: "mang", id: a.id }; kuvaEtapp(); return; }
+            if (valitud === a.id) { olek.valitud = null; kuvaEtapp(); return; }
+            siht();
+          },
+        },
+          el("span", { class: "vus-mang-nimi" }, a.lukk ? el("span", { class: "vus-lukk", text: "🔒 " }) : null, m.nimi),
+          el("span", { class: "vus-paar" }, el(m.p1 ? "b" : "i", { text: p1 }), " – ", el(m.p2 ? "b" : "i", { text: p2 })));
+        lohistatav(sisu, { mangId: a.id });
+      } else {
+        sisu = el("button", { class: `vus-kavatyhi${valitud ? " vus-siht" : ""}`, type: "button", "aria-label": `Tühi: ${kell(e.seaded, s)}, ${e.seaded.valjakud[k]}`, onclick: siht }, valitud ? "Tõsta siia" : "");
+      }
+      const td = el("td", {}, sisu);
+      sihtmark(td, (d) => d.mangId && (!a || a.id !== d.mangId) && nihuta(d.mangId, s, k));
+      lahtrid.push(td);
+    }
+    read.push(el("tr", {}, el("th", { class: "vus-kava-kell", scope: "row", text: kell(e.seaded, s) }), lahtrid));
+  }
+  const valitudMang = valitud && mang[valitud];
+  const valitudKirje = valitud && e.ajakava.find((a) => a.id === valitud);
+  return el("div", {},
+    valitudMang ? valikuRiba(`${valitudMang.nimi} (${osalised(valitudMang).join(" – ")})`, [
+      el("button", {
+        class: "vus-btn ghost small", type: "button", text: valitudKirje?.lukk ? "Vabasta lukk" : "🔒 Lukusta",
+        onclick: () => lukk(valitud, !valitudKirje?.lukk),
+      }),
+    ]) : null,
+    el("div", { class: "table-wrap vus-kava-wrap" }, el("table", { class: "vus-kava" },
+      el("thead", {}, el("tr", {}, el("th", { text: "Kell" }), e.seaded.valjakud.map((x) => el("th", { text: x })))),
+      el("tbody", {}, read))));
+}
+
+// ---------- logi ----------
+
+function logiVaade(sisu) {
+  const e = olek.etapp;
+  const read = e.logi || [];
+  asenda(sisu,
+    el("p", { class: "muted small", text: "Kõik muudatused uuemad eespool: kes, mida ja millal. Viimase loosi või ajakava muudatuse saab tagasi võtta nupuga „Võta tagasi“." }),
+    read.length
+      ? el("div", { class: "table-wrap" }, el("table", { class: "vus-tabel" },
+        el("thead", {}, el("tr", {}, ["Aeg", "Kes", "Mida"].map((x) => el("th", { text: x })))),
+        el("tbody", {}, read.map((l) => el("tr", {},
+          el("td", { text: new Date(l.aeg).toLocaleString("et-EE", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) }),
+          el("td", { text: l.kes }),
+          el("td", { text: l.tekst }))))))
+      : el("p", { class: "muted", text: "Muudatusi veel pole." }));
 }
 
 // ---------- seaded / uus etapp ----------
