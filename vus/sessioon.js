@@ -38,7 +38,7 @@ export function safeEqual(a, b) {
 // "Nimi | roll | parool" read → [{nimi, roll, parool}]
 export function kasutajad(env) {
   return String(env.VUS_KASUTAJAD || "")
-    .split(/\r?\n|;/)
+    .split(/\r?\n/)
     .map((rida) => rida.split("|").map((x) => x.trim()))
     .filter((o) => o.length >= 3 && o[0] && ROLLID.includes(o[1].toLowerCase()) && o.slice(2).join("|").length >= 8)
     .map((o) => ({ nimi: o[0], roll: o[1].toLowerCase(), parool: o.slice(2).join("|") }));

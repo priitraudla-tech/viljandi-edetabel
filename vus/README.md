@@ -21,7 +21,8 @@ staatilisi faile (`functions/vus/_middleware.js`) ja kõiki API toiminguid.
 | `haldur` | kõik: etapid, osalejad, loos, ajakava, avaldamine |
 | `vaataja` | näeb kõike, sh osalejate kontakte; muuta ei saa (nupud peidus, server vastab 403) |
 
-Kasutajad on saladuses `VUS_KASUTAJAD`, üks inimene rea kohta (parool vähemalt 8 märki, igaühel erinev):
+Kasutajad on saladuses `VUS_KASUTAJAD`, üks inimene rea kohta (parool vähemalt 8 märki, igaühel erinev;
+paroolis võivad olla ka `;` ja `|`). Pane sama väärtus nii Production kui Preview keskkonda:
 
 ```
 Priit Raudla | haldur | pikk-juhuslik-parool-1

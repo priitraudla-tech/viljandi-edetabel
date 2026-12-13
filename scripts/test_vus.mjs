@@ -297,6 +297,13 @@ console.log("API: Pages Function + SQLite");
   kontroll(pikk.status === 413, "liiga suur päring → 413");
 }
 
+console.log("Kasutajate nimekiri");
+{
+  const { kasutajad } = await import("../vus/sessioon.js");
+  const k = kasutajad({ VUS_KASUTAJAD: "Priit Raudla | haldur | pa;rool|1234\r\nPriit Pihl | Vaataja | lühike\nVale | boss | pikkparool123" });
+  kontroll(k.length === 1 && k[0].parool === "pa;rool|1234" && k[0].roll === "haldur", "parool võib sisaldada ; ja |, lühike parool ja tundmatu roll jäävad välja");
+}
+
 console.log("Lukk: /vus/* middleware");
 {
   const { onRequest: lukk } = await import("../functions/vus/_middleware.js");
