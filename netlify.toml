@@ -7,6 +7,13 @@
 
 # Üleminekuperiood: frontend kasutab /api/* teid (Cloudflare Pages vorming);
 # see redirect hoiab vana Netlify saidi töökorras kuni migratsioon on tehtud.
+# VÜS registreerimine töötab ainult Cloudflare'is (D1 + parool), Netlifys oleks see kaitsmata demo.
+[[redirects]]
+  from = "/vus/*"
+  to = "https://viljandi-edetabel.pages.dev/vus/:splat"
+  status = 302
+  force = true
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/:splat"
