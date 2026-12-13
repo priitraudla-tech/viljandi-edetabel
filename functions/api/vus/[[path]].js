@@ -15,7 +15,7 @@
 
 import { github } from "../../../vus/github.js";
 import { kaivita, tallinnaAeg } from "../../../vus/teenus.js";
-import { kasutaja, lukus, avalik, leiaParooliga, looKypsis, kustutaKypsis } from "../../../vus/sessioon.js";
+import { kasutaja, lukus, avalik, leiaParooliga, looKypsis, kustutaKypsis, kustutaVolitus } from "../../../vus/sessioon.js";
 
 const MAX_KEHA = 20000;
 const SISENEMISE_AKEN = 15 * 60e3;
@@ -178,7 +178,12 @@ export async function onRequest(context) {
   }
 
   if (toiming === "sisene") return sisene(request, env, andmed);
-  if (toiming === "valju") return vastus({ ok: true }, 200, { "set-cookie": kustutaKypsis(request.url) });
+  if (toiming === "valju") {
+    const h = new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    h.append("set-cookie", kustutaKypsis(request.url));
+    h.append("set-cookie", kustutaVolitus(request.url));
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
+  }
 
   if (!env.VUS_DB) return vastus({ viga: "Registreerimise andmebaas pole seadistatud.", mode: "demo" }, 503);
   if (lukus(env) && !keegi) return vastus({ viga: "Logi sisse." }, 401);

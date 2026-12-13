@@ -12,7 +12,8 @@ import {
 const vaade = $("#vaade");
 const olek = { e: null, tab: "mangud", filter: "ootel", ava: null, voitja: null, skoor: "", teade: null };
 let info;
-let muuta = false;
+let muuta = false; // tulemuste sisestamine (haldur või volitatud sisestaja)
+let haldur = false; // lõpetamine, tagasivõtmine, volitused
 let peakorraldaja = false;
 
 async function kutse(nimi, andmed, mang) {
@@ -234,6 +235,54 @@ function laadiAlla(fail, kuupaev) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// ExcelJS (~950 kB) laetakse alles nupuvajutusel.
+let excelJs = null;
+function laeExcelJS() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  excelJs ||= new Promise((ok, viga) => {
+    const s = el("script", { src: new URL("./vendor/exceljs.min.js", import.meta.url).href });
+    s.onload = () => ok(window.ExcelJS);
+    s.onerror = () => { excelJs = null; viga(new Error("Exceli teeki ei õnnestunud laadida.")); };
+    document.head.append(s);
+  });
+  return excelJs;
+}
+
+async function laadiExcel(e, nupp, status) {
+  nupp.disabled = true;
+  status.textContent = "Koostan faili…";
+  try {
+    const [ExcelJS, { teeKoond, koondiNimi }, v] = await Promise.all([
+      laeExcelJS(), import("./excel.js"), kutsu("h-osalejad", { id: e.id }),
+    ]);
+    const wb = teeKoond(ExcelJS, e, v.osalejad);
+    const blob = new Blob([await wb.xlsx.writeBuffer()],
+      { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const url = URL.createObjectURL(blob);
+    const a = el("a", { href: url, download: koondiNimi(e) });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = "";
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    nupp.disabled = false;
+  }
+}
+
+function koondiKaart(e) {
+  const status = el("p", { class: "admin-status", role: "status" });
+  const nupp = el("button", { class: "vus-btn ghost", type: "button", text: "Laadi Exceli koond alla" });
+  nupp.addEventListener("click", () => laadiExcel(e, nupp, status));
+  return el("section", { class: "vus-card" },
+    el("h3", { text: "Exceli koond" }),
+    el("p", { class: "muted small", text: "Kokkuvõte ja lõppjärjestus, kõik mängud ajakavaga (kes ja millal sisestas), grupitabelid, osalejad kontaktidega ja muudatuste logi. Fail sisaldab osalejate e-posti ja telefone." }),
+    el("div", { class: "vus-nupurida" }, nupp),
+    status);
+}
+
 function loppVaade(e, sisu) {
   const s = e.seis;
   const puudu = s.mangud.filter((m) => !m.voitja).length;
@@ -245,7 +294,7 @@ function loppVaade(e, sisu) {
       margis(lopetatud.muudetud ? "Muudetud pärast lõpetamist" : "Lõpetatud", lopetatud.muudetud ? "hoiatus" : "ok"),
       el("span", { class: "muted", text: ` ${new Date(lopetatud.aeg).toLocaleString("et-EE")}${lopetatud.kes ? ` · ${lopetatud.kes}` : ""}` })));
   }
-  if (muuta) {
+  if (haldur) {
     const nupp = el("button", {
       class: "vus-btn", type: "button",
       text: lopetatud ? "Salvesta tulemused uuesti" : "Lõpeta etapp ja salvesta tulemused",
@@ -266,15 +315,83 @@ function loppVaade(e, sisu) {
       el("div", { class: "vus-nupurida" }, nupp,
         olek.fail ? el("button", { class: "vus-btn ghost", type: "button", text: "Laadi turniirifail alla (JSON)", onclick: () => laadiAlla(olek.fail, e.kuupaev) }) : null)));
   }
+  if (info?.kasutaja?.roll !== "sisestaja") plokid.push(koondiKaart(e));
   plokid.push(tyybiKaart(e));
   asenda(sisu, plokid);
 }
+
+// ---------- volitused ----------
+
+const kpTekst = (kp) => { const [y, m, d] = kp.split("-"); return `${Number(d)}.${Number(m)}.${y}`; };
+const lisaPaev = (kp, n) => new Date(Date.parse(`${kp}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+function sisestajadVaade(e, sisu) {
+  const status = el("p", { class: "admin-status", role: "status" });
+  const nimi = el("input", { id: "vol-nimi", type: "text", autocomplete: "off", placeholder: "nt Eneli Pihl", maxlength: "60" });
+  const kuni = el("input", { id: "vol-kuni", type: "date", value: lisaPaev(e.kuupaev, 1) });
+  const tulemus = el("div");
+  const naitaLinki = (link, kellele) => {
+    const valja = el("input", { class: "vus-tk-skoor vus-vol-link", type: "text", readonly: true, value: link, onfocus: (ev) => ev.target.select() });
+    asenda(tulemus, el("div", { class: "vus-card vus-vol-uus" },
+      el("h3", { text: `Link: ${kellele}` }),
+      valja,
+      el("div", { class: "vus-nupurida" },
+        el("button", {
+          class: "vus-btn", type: "button", text: "Kopeeri link",
+          onclick: async () => {
+            try { await navigator.clipboard.writeText(link); teade(status, "Link on kopeeritud.", "ok"); } catch (err) { valja.select(); }
+          },
+        }),
+        navigator.share ? el("button", {
+          class: "vus-btn ghost", type: "button", text: "Jaga…",
+          onclick: () => navigator.share({ title: `Tulemuste sisestamine: ${e.nimi}`, url: link }).catch(() => {}),
+        }) : null),
+      el("p", { class: "muted small", text: "Saada link volitatule (SMS, Messenger, e-post). Linki näidatakse ainult praegu; kui see läheb kaduma, tühista volitus ja tee uus." })));
+  };
+  const read = (e.volitused || []).map((v) => el("li", { class: "vus-vol-rida" },
+    el("span", {}, el("b", { text: v.nimi }), el("span", { class: "muted small", text: ` · kehtib kuni ${kpTekst(v.kuni)} · volitas ${v.kes}` })),
+    el("button", {
+      class: "vus-btn ohtlik small", type: "button", text: "Tühista",
+      onclick: async () => {
+        if (!confirm(`Tühistada ${v.nimi} volitus? Link lakkab kohe töötamast.`)) return;
+        vastu(await kutse("h-volitus-tuhista", { id: e.id, volitusId: v.id }), `Volitus tühistatud: ${v.nimi}`);
+        olek.tab = "sisestajad";
+      },
+    })));
+  asenda(sisu,
+    el("section", { class: "vus-card vus-vorm" },
+      el("h3", { text: "Volita tulemusi sisestama" }),
+      el("p", { class: "muted small", style: "margin:0", text: "Volitatu saab lingiga ilma paroolita sisestada ja parandada ainult selle etapi tulemusi. Loosi, ajakava, osalejate kontakte ega lõpetamist ta ei näe ega muuda. Kõik tema sisestused on logis tema nimega." }),
+      el("div", { class: "vus-vali" },
+        el("label", { class: "admin-field", for: "vol-nimi" }, "Nimi", nimi),
+        el("label", { class: "admin-field", for: "vol-kuni", style: "max-width:180px" }, "Kehtib kuni (k.a)", kuni),
+        el("button", {
+          class: "vus-btn", type: "button", text: "Loo link",
+          onclick: async () => {
+            const v = await kutse("h-volita", { id: e.id, nimi: nimi.value, kuni: kuni.value });
+            if (!v) return;
+            const kellele = nimi.value.trim();
+            vastu(v, `Volitus loodud: ${kellele}`);
+            olek.tab = "sisestajad";
+            kuva();
+            naitaVolitusLink(v.link, kellele);
+          },
+        })),
+      status),
+    tulemus,
+    el("h3", { style: "margin-top:20px", text: "Kehtivad volitused" }),
+    read.length ? el("ul", { class: "vus-vol-list" }, read) : el("p", { class: "muted", text: "Volitusi pole." }));
+  naitaVolitusLink = naitaLinki;
+}
+let naitaVolitusLink = () => {};
 
 // ---------- leht ----------
 
 function kuva() {
   const e = olek.e;
-  const tagasiHaldus = el("a", { href: `${BAAS}/vus/haldus/?e=${encodeURIComponent(e.id)}`, text: "← Korraldaja töölaud" });
+  const tagasiHaldus = haldur
+    ? el("a", { href: `${BAAS}/vus/haldus/?e=${encodeURIComponent(e.id)}`, text: "← Korraldaja töölaud" })
+    : el("a", { href: `${BAAS}/vus/?e=${encodeURIComponent(e.id)}`, text: "← Etapi avalik leht" });
   if (!e.loos || !e.seis) {
     asenda(vaade, el("p", {}, tagasiHaldus), el("h2", { text: e.nimi }), el("p", { class: "muted", text: "Loos on tegemata." }));
     return;
@@ -283,7 +400,7 @@ function kuva() {
   const kokku = e.seis.mangud.length;
   const status = el("p", { class: "admin-status", role: "status" });
   if (olek.teade && !olek.teade.mang) teade(status, olek.teade.tekst, olek.teade.liik);
-  const tabid = [["mangud", "Mängud"], ["tabelid", "Tabelid"], ["lopp", "Lõpp ja punktid"]];
+  const tabid = [["mangud", "Mängud"], ["tabelid", "Tabelid"], ["lopp", "Lõpp ja punktid"], ...(haldur ? [["sisestajad", "Sisestajad"]] : [])];
   const sisu = el("div");
   asenda(vaade,
     el("p", {}, tagasiHaldus),
@@ -293,7 +410,7 @@ function kuva() {
     el("div", { class: "vus-tk-edenemine" },
       el("div", { class: "vus-tk-riba", "aria-hidden": "true" }, el("span", { style: `width:${kokku ? (100 * tehtud) / kokku : 0}%` })),
       el("span", { text: `Mängitud ${tehtud} / ${kokku}` })),
-    muuta && e.tagasi && /^(Tulemus|Muutis tulemust|Kustutas tulemuse)/.test(e.tagasi)
+    haldur && e.tagasi && /^(Tulemus|Muutis tulemust|Kustutas tulemuse)/.test(e.tagasi)
       ? el("div", { class: "vus-nupurida" }, el("button", {
         class: "vus-btn ghost small", type: "button", text: `↶ Võta tagasi: ${e.tagasi}`,
         onclick: async () => vastu(await kutse("h-tagasi", { id: e.id }), "Võetud tagasi."),
@@ -307,7 +424,7 @@ function kuva() {
           onclick: () => { olek.tab = id; olek.ava = null; olek.teade = null; kuva(); },
         })))),
     sisu);
-  ({ mangud: mangudVaade, tabelid: tabelidVaade, lopp: loppVaade })[olek.tab](e, sisu);
+  ({ mangud: mangudVaade, tabelid: tabelidVaade, lopp: loppVaade, sisestajad: sisestajadVaade })[olek.tab](e, sisu);
 }
 
 // Teised korraldajad sisestavad samal ajal: värskenda, kui keegi midagi ei kirjuta.
@@ -339,11 +456,12 @@ async function valiEtapp() {
 
 (async () => {
   info = await demoRiba();
-  muuta = saabMuuta(info);
+  haldur = saabMuuta(info);
+  muuta = haldur || info.kasutaja?.roll === "sisestaja";
   peakorraldaja = onPeakorraldaja(info);
   laadimine(vaade);
   try {
-    const id = new URLSearchParams(location.search).get("e");
+    const id = new URLSearchParams(location.search).get("e") || info.kasutaja?.etapp;
     if (!id) return await valiEtapp();
     await laadi(id);
     document.title = `Tulemused: ${olek.e.nimi} — VÜS`;

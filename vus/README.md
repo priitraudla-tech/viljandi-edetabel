@@ -22,6 +22,7 @@ staatilisi faile (`functions/vus/_middleware.js`) ja kõiki API toiminguid.
 | `peakorraldaja` | kõik halduri õigused + etapi tüüp (tavaetapp / maakonna MV / Masters) ja punktide kordaja |
 | `haldur` | etapid, osalejad, loos, ajakava, avaldamine, tulemused, etapi lõpetamine |
 | `vaataja` | näeb kõike, sh osalejate kontakte; muuta ei saa (nupud peidus, server vastab 403) |
+| sisestaja (volitus) | ainult ühe etapi tulemuste sisestamine ja parandamine lingiga, parooli pole (vt allpool) |
 
 Kasutajad on saladuses `VUS_KASUTAJAD`, üks inimene rea kohta (parool vähemalt 8 märki, igaühel erinev;
 paroolis võivad olla ka `;` ja `|`). Pane sama väärtus nii Production kui Preview keskkonda:
@@ -38,6 +39,19 @@ vahetus logib välja ainult selle inimese. Rolli muutus (näiteks Pihl → `hald
 
 Kui registreerimine avatakse kõigile, pane `VUS_AVALIK=1`: avalikud lehed lähevad lahti, haldus jääb
 parooli taha.
+
+### Volitus: tulemuste sisestaja
+
+Haldur saab lasta tulemusi sisestada inimesel, kellel parooli pole (näiteks kohtunik või korraldaja
+abiline). Tulemuste lehel → **Sisestajad** → nimi ja kehtivuse lõpp → **Loo link** → saada link.
+
+- Link avab ainult selle etapi tulemuste sisestamise. Loosi, ajakava, osalejate kontakte, Exceli koondit,
+  lõpetamist ega tagasivõtmist volitatu ei näe ega muuda (server kontrollib toimingut ja etappi).
+- Vaikimisi kehtib etapi päev ja järgmine päev, kõige rohkem 30 päeva ette. Haldur saab volituse kohe
+  tühistada; tühistatud või aegunud link annab vea.
+- Link näidatakse ainult loomisel. Andmebaasis on ainult võtme SHA-256 räsi. Brauseris jääb volitus
+  HttpOnly küpsisesse (`vus_vol`), link ise aadressiribale ei jää.
+- Iga sisestus läheb logisse volitatu nimega.
 
 ## Käsitsi muutmine ja reeglid
 
@@ -77,6 +91,11 @@ Loosi ja ajakava koostab süsteem automaatselt. Haldur saab seda käsitsi muuta,
   `data/turniirid/index.json`. Leht kuvab etapi turniiritabelis. Käsitsi tehtud faili üle ei kirjutata.
   Selleks on Production keskkonnas vaja `GITHUB_TOKEN` (kirjutusõigusega hoidlasse) ja
   `VUS_GITHUB_REF=main`. Ilma nendeta (näiteks Preview) annab lõpetamine faili allalaadimiseks.
+- **Exceli koond** (vahekaart „Lõpp ja punktid“): kodulehe kujundusega .xlsx lehtedega Kokkuvõte
+  (etapi andmed, lõppjärjestus, punktid), Mängud (kell, väljak, skoor, kes ja millal sisestas),
+  Grupid (tabelid ja viigireegli selgitus), Osalejad (kontaktid, makse, olek) ja Logi. Fail tehakse
+  brauseris (`excel.js` + `vendor/exceljs.min.js`, ExcelJS 4.4.0, MIT); teek laetakse alles nupuvajutusel.
+  Trükkimisel on värvid välja lülitatud (must-valge), lehed mahuvad laiuselt lehele.
 
 ## Kaks režiimi
 
@@ -97,6 +116,7 @@ Leht küsib `/api/vus/olek` ja valib režiimi ise.
 | `sessioon.js` | serveri pool: kasutajad, rollid, sisselogimise küpsis, sisselogimise leht |
 | `tulemused.js` | skoor, viigireegel, grupitabelid, lõppjärjestus, punktid, turniirifail |
 | `github.js` | etapi turniirifaili kirjutamine hoidlasse (ainult server) |
+| `excel.js`, `vendor/exceljs.min.js` | Exceli koond (brauseris) |
 | `ui.js`, `avalik.js`, `minu.js`, `haldus.js`, `tulemusteLeht.js` | lehed |
 | `vus.css` | lisastiil (põhistiil `../style.css`) |
 | `../functions/api/vus/[[path]].js` | Cloudflare Pages Function: D1, Resend, Turnstile, sisselogimine, õigused |

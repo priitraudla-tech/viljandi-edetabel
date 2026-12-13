@@ -3,7 +3,9 @@
 // avalikud lehed lahti ja parooli küsitakse ainult /vus/haldus/ ja /vus/tulemused/ jaoks.
 // Ilma D1 ja kasutajateta (näiteks eelvaates) on lehed lahti ja töötavad demona.
 
-import { kasutaja, lukus, avalik, seadistamata, sisselogimisLeht, seadistamataLeht } from "../../vus/sessioon.js";
+import {
+  kasutaja, lukus, avalik, seadistamata, sisselogimisLeht, seadistamataLeht, kontrolliVolitus, volitusKypsis,
+} from "../../vus/sessioon.js";
 
 const leht = (sisu, status) =>
   new Response(sisu, {
@@ -16,12 +18,24 @@ const leht = (sisu, status) =>
   });
 
 export async function onRequest({ request, env, next }) {
-  const tee = new URL(request.url).pathname;
+  const url = new URL(request.url);
+  const tee = url.pathname;
+  // Volituslink: võti vahetatakse küpsise vastu ja aadressilt eemaldatakse.
+  if (/^\/vus\/tulemused(\/|$)/.test(tee) && url.searchParams.get("v") && env.VUS_DB) {
+    const id = url.searchParams.get("e"), voti = url.searchParams.get("v");
+    if (!(await kontrolliVolitus(env, id, voti)))
+      return leht(sisselogimisLeht({ teade: "Volituslink on aegunud või tühistatud. Küsi haldurilt uus." }), 403);
+    url.searchParams.delete("v");
+    return new Response(null, { status: 303, headers: { location: url.pathname + url.search, "set-cookie": volitusKypsis(id, voti, request.url), "cache-control": "no-store" } });
+  }
   const haldus = /^\/vus\/(haldus|tulemused)(\/|$)/.test(tee);
   const vajabLukku = lukus(env) || (avalik(env) && haldus && !!env.VUS_DB);
   if (!vajabLukku) return next();
   if (seadistamata(env)) return leht(seadistamataLeht(), 503);
-  if (await kasutaja(request, env)) {
+  const k = await kasutaja(request, env);
+  // Volitatud sisestaja pääseb ainult tulemuste lehele (ja selle failidele).
+  const sobib = k && !(k.roll === "sisestaja" && /^\/vus\/(haldus|minu)(\/|$)/.test(tee));
+  if (sobib) {
     const vastus = await next();
     const uus = new Response(vastus.body, vastus);
     uus.headers.set("cache-control", "no-store");

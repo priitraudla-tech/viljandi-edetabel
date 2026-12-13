@@ -451,6 +451,67 @@ console.log("API: Pages Function + SQLite");
   kontroll(pikk.status === 413, "liiga suur päring → 413");
 }
 
+console.log("Volitus: tulemuste sisestaja");
+{
+  const { onRequest: lukk } = await import("../functions/vus/_middleware.js");
+  const db = d1(new DatabaseSync(":memory:"));
+  const env = { VUS_DB: db, VUS_KASUTAJAD: "Priit Raudla | haldur | haldur-parool-1" };
+  const kutsu = async (toiming, andmed, paised = {}) => {
+    const r = await onRequest({
+      request: new Request(`https://vus.test/api/vus/${toiming}`, { method: "POST", headers: { "content-type": "application/json", ...paised }, body: JSON.stringify(andmed || {}) }),
+      env, params: { path: [toiming] },
+    });
+    return { status: r.status, j: await r.json() };
+  };
+  const leht = async (tee, paised = {}) => lukk({
+    request: new Request(`https://vus.test${tee}`, { headers: paised }), env,
+    next: async () => new Response("<h1>leht</h1>", { headers: { "content-type": "text/html" } }),
+  });
+  const sH = await onRequest({
+    request: new Request("https://vus.test/api/vus/sisene", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parool: "haldur-parool-1" }) }),
+    env, params: { path: ["sisene"] },
+  });
+  const H = { cookie: sH.headers.get("set-cookie").split(";")[0] };
+  const kp = tallinnaAeg().slice(0, 10);
+  const id = (await kutsu("h-salvesta-etapp", { nimi: "Vol etapp", kuupaev: kp, valjakud: ["V1", "V2"] }, H)).j.etapp.id;
+  await kutsu("h-salvesta-etapp", { nimi: "Teine", kuupaev: "2099-05-05", valjakud: ["V1"] }, H);
+  for (const n of nimed.slice(0, 6)) await kutsu("h-lisa-osaleja", { id, nimi: n }, H);
+  await kutsu("h-olek", { id, olek: "suletud" }, H);
+  await kutsu("h-loosi", { id, formaat: "rr1", seeme: "v", edetabel: nimed }, H);
+  await kutsu("h-avalda", { id }, H);
+  kontroll((await kutsu("h-volita", { id, nimi: "E" }, H)).status === 400, "volitus vajab nime");
+  const vol = await kutsu("h-volita", { id, nimi: "Eneli Pihl" }, H);
+  kontroll(vol.status === 200 && /\/vus\/tulemused\/\?e=.+&v=.{20,}/.test(vol.j.link) && vol.j.etapp.volitused[0].nimi === "Eneli Pihl" && !("rasi" in vol.j.etapp.volitused[0]), "haldur loob volituslingi, räsi vastuses pole");
+  const url = new URL(vol.j.link);
+  const r1 = await leht(url.pathname + url.search);
+  const vk = (r1.headers.get("set-cookie") || "").split(";")[0];
+  kontroll(r1.status === 303 && !/v=/.test(r1.headers.get("location")) && /^vus_vol=/.test(vk) && /HttpOnly/.test(r1.headers.get("set-cookie")), "link → küpsis, võti eemaldatakse aadressist");
+  kontroll((await leht(`/vus/tulemused/?e=${id}&v=vale-voti-123456`)).status === 403, "vale võti → 403");
+  const V = { cookie: vk };
+  kontroll((await leht(`/vus/tulemused/?e=${id}`, V)).status === 200 && (await leht("/vus/tulemused.js", V)).status === 200, "volitatu näeb tulemuste lehte");
+  kontroll((await leht("/vus/haldus/", V)).status === 401, "volitatu ei pääse töölauale");
+  const ol = await onRequest({ request: new Request("https://vus.test/api/vus/olek", { headers: V }), env, params: { path: ["olek"] } });
+  kontroll((await ol.json()).kasutaja.roll === "sisestaja", "olek: roll sisestaja");
+  const e = (await kutsu("h-etapp", { id }, V)).j.etapp;
+  const m = e.seis.mangud[0];
+  const t1 = await kutsu("h-tulemus", { id, mangId: m.id, voitja: m.p1, skoor: "6-1" }, V);
+  kontroll(t1.status === 200 && t1.j.etapp.tulemused[m.id].kes === "Eneli Pihl", "volitatu sisestab tulemuse, logis tema nimi");
+  kontroll((await kutsu("h-osalejad", { id }, V)).status === 403, "volitatu ei näe osalejate kontakte");
+  kontroll((await kutsu("h-loosi", { id, formaat: "rr1", seeme: "x", edetabel: nimed }, V)).status === 403, "volitatu ei saa loosi muuta");
+  kontroll((await kutsu("h-tagasi", { id }, V)).status === 403 && (await kutsu("h-lopeta", { id }, V)).status === 403, "volitatu ei saa tagasi võtta ega lõpetada");
+  kontroll((await kutsu("h-etapp", { id: "2099-05-05" }, V)).status === 403, "volitus ei kehti teisele etapile");
+  kontroll((await kutsu("h-etapid", {}, V)).status === 403, "volitatu ei näe etappide nimekirja");
+  await kutsu("h-volitus-tuhista", { id, volitusId: vol.j.etapp.volitused[0].id }, H);
+  kontroll((await kutsu("h-etapp", { id }, V)).status === 401 && (await leht(`/vus/tulemused/?e=${id}`, V)).status === 401, "tühistatud volitus ei kehti");
+  kontroll((await kutsu("h-volita", { id, nimi: "Vana Volitus", kuni: "2000-01-01" }, H)).status === 400, "minevikku volitust ei saa");
+  const vana = await kutsu("h-volita", { id, nimi: "Aegunud Volitus", kuni: kp }, H);
+  const rida = JSON.parse((await db.prepare("SELECT andmed FROM etapid WHERE id = ?").bind(id).first()).andmed);
+  rida.volitused.at(-1).kuni = "2000-01-01";
+  await db.prepare("UPDATE etapid SET andmed = ? WHERE id = ?").bind(JSON.stringify(rida), id).run();
+  const u2 = new URL(vana.j.link);
+  kontroll((await leht(u2.pathname + u2.search)).status === 403, "aegunud volitus → 403");
+}
+
 console.log("Kasutajate nimekiri");
 {
   const { kasutajad } = await import("../vus/sessioon.js");
@@ -481,6 +542,41 @@ console.log("Lukk: /vus/* middleware");
   const av = { ...env, VUS_AVALIK: "1" };
   kontroll((await leht("/vus/", av)).status === 200 && (await leht("/vus/haldus/", av)).status === 401, "avalikuks tehtuna: haldus jääb lukku");
   kontroll((await leht("/vus/tulemused/", av)).status === 401, "avalikuks tehtuna: tulemuste sisestamine jääb lukku");
+}
+
+console.log("Exceli koond");
+{
+  const { createRequire } = await import("node:module");
+  const ExcelJS = createRequire(import.meta.url)("../vus/vendor/exceljs.min.js");
+  const { teeKoond, koondiNimi, tallinnaKp } = await import("../vus/excel.js");
+  const tul = await import("../vus/tulemused.js");
+  kontroll(koondiNimi({ kuupaev: "2026-05-16", nimi: "VÜS 3. etapp – Viljandi" }) === "VUS_2026-05-16_VUS_3_etapp_Viljandi.xlsx", "failinimi ilma täpitähtedeta");
+  kontroll(tallinnaKp("2026-05-16T15:42:00Z").toISOString() === "2026-05-16T18:42:00.000Z" && tallinnaKp("2026-01-10T15:42:00Z").getUTCHours() === 17, "aeg Tallinna kellas (suvi +3, talv +2)");
+  for (const [formaat, n] of [["g4", 10], ["ko", 13], ["rr1", 4]]) {
+    const nimed = Array.from({ length: n }, (_, i) => `Mängija ${String.fromCharCode(65 + i)}`);
+    const loos = core.loosi(core.aseta(nimed, nimed, "x"), formaat, "x");
+    const tulemused = {};
+    for (let k = 0; k < 20; k++) {
+      const s = tul.seis(loos, tulemused);
+      const vaja = s.mangud.filter((m) => m.p1 && m.p2 && !tulemused[m.id]);
+      if (!vaja.length) break;
+      for (const m of vaja) tulemused[m.id] = { voitja: m.p1, skoor: "6-3", aeg: "2026-05-16T08:00:00Z", kes: "Eneli Pihl" };
+    }
+    const seaded = { algus: "10:00", pikkus: 45, puhkus: 0, valjakud: ["1", "2"] };
+    const e = { id: "x", nimi: "Test", kuupaev: "2026-05-16", tyyp: "etapp", kordaja: 1, loos, seaded,
+      ajakava: core.teeAjakava(loos, seaded), tulemused, seis: tul.seis(loos, tulemused), logi: [{ aeg: "2026-05-16T08:00:00Z", kes: "H", tekst: "t" }] };
+    const osalejad = nimed.map((nimi) => ({ nimi, olek: "osaleja", email: "a@b.ee", aeg: "2026-05-01T10:00:00Z" }));
+    const wb = teeKoond(ExcelJS, e, osalejad);
+    const loetud = new ExcelJS.Workbook();
+    await loetud.xlsx.load(await wb.xlsx.writeBuffer());
+    const lehed = loetud.worksheets.map((w) => w.name);
+    const kk = loetud.getWorksheet("Kokkuvõte");
+    const lopp = [];
+    kk.eachRow((r) => { if (/^\d+\.(–\d+\.)?$/.test(String(r.getCell(1).value))) lopp.push(r.getCell(4).value); });
+    kontroll(lehed.join(",") === (formaat === "ko" ? "Kokkuvõte,Mängud,Osalejad,Logi" : "Kokkuvõte,Mängud,Grupid,Osalejad,Logi")
+      && loetud.getWorksheet("Mängud").rowCount === e.seis.mangud.length + 1
+      && lopp.length === n && lopp[0] === 100, `${formaat} ${n}: lehed, ${e.seis.mangud.length} mängu, ${n} kohta punktidega`);
+  }
 }
 
 console.log(`\n${ok} OK, ${vigu} viga`);

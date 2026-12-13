@@ -51,6 +51,7 @@ const ROLL = {
   peakorraldaja: "peakorraldaja",
   haldur: "haldur",
   vaataja: "vaataja (saad vaadata, muuta ei saa)",
+  sisestaja: "tulemuste sisestaja (volitus)",
 };
 export const saabMuuta = (info) => info.reziim !== "live" || ["haldur", "peakorraldaja"].includes(info.kasutaja?.roll);
 export const onPeakorraldaja = (info) => info.reziim !== "live" || info.kasutaja?.roll === "peakorraldaja";

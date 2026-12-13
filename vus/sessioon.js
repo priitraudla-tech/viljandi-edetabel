@@ -123,9 +123,42 @@ async function accessKasutaja(request, env) {
   return null;
 }
 
-// Sisseloginud kasutaja {nimi, roll} või null.
+// ---------- volitus: tulemuste sisestaja ----------
+// Haldur loob etapile volituslingi (/vus/tulemused/?e=<id>&v=<võti>). Esimesel avamisel
+// vahetab middleware võtme küpsise vastu. Võtmest hoitakse D1-s ainult räsi; volitus kehtib
+// kuni `kuni` kuupäevani (Tallinna aja järgi) või tühistamiseni.
+const VOLITUS = "vus_vol";
+const tallinnaPaev = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Tallinn" }).format(new Date());
+
+export async function kontrolliVolitus(env, etappId, voti) {
+  if (!env.VUS_DB || !etappId || !voti) return null;
+  const r = await env.VUS_DB.prepare("SELECT andmed FROM etapid WHERE id = ?").bind(String(etappId)).first().catch(() => null);
+  if (!r) return null;
+  const e = JSON.parse(r.andmed);
+  const rasi = await sha256hex(voti);
+  const v = (e.volitused || []).find((x) => !x.tuhistatud && safeEqual(x.rasi, rasi));
+  if (!v || v.kuni < tallinnaPaev()) return null;
+  return { nimi: v.nimi, roll: "sisestaja", etapp: e.id, kuni: v.kuni };
+}
+
+export function volitusKypsis(etappId, voti, url) {
+  const turvaline = new URL(url).protocol === "https:" ? "; Secure" : "";
+  return `${VOLITUS}=${encodeURIComponent(etappId)}.${voti}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${31 * 86400}${turvaline}`;
+}
+export const kustutaVolitus = (url) =>
+  `${VOLITUS}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${new URL(url).protocol === "https:" ? "; Secure" : ""}`;
+
+async function volitatu(request, env) {
+  const m = (request.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${VOLITUS}=([^;]+)`));
+  if (!m) return null;
+  const i = m[1].lastIndexOf(".");
+  if (i < 1) return null;
+  return kontrolliVolitus(env, decodeURIComponent(m[1].slice(0, i)), m[1].slice(i + 1));
+}
+
+// Sisseloginud kasutaja {nimi, roll} või null (sisestaja puhul ka etapp).
 export async function kasutaja(request, env) {
-  return (await kypsiseKasutaja(request, env)) || (await accessKasutaja(request, env));
+  return (await kypsiseKasutaja(request, env)) || (await accessKasutaja(request, env)) || (await volitatu(request, env));
 }
 
 export function leiaParooliga(env, parool) {

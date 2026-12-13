@@ -287,6 +287,7 @@ function haldusEtapp(e, regs) {
   const kontroll = e.loos ? reeglid(e.loos, e.ajakava, e.seaded, varaseim) : { vead: [], hoiatused: [] };
   return {
     ...ilma,
+    volitused: (e.volitused || []).filter((v) => !v.tuhistatud).map(({ rasi: _, ...v }) => v),
     logi: (e.logi || []).slice(-100).reverse(),
     tagasi: ajalugu?.length ? ajalugu[ajalugu.length - 1].tegevus : null,
     reeglid: kontroll,
@@ -777,6 +778,37 @@ async function hLopeta(ctx, { id }) {
   return { ...(await vasta(ctx, e)), teade, fail };
 }
 
+// ---------- volitused: tulemuste sisestaja ----------
+
+// Haldur volitab inimese (nt Eneli Pihl) selle etapi tulemusi sisestama. Link annab
+// ainult tulemuste sisestamise õiguse sellele etapile ja kehtib kuupäevani (kaasa arvatud).
+const lisaPaevi = (kp, n) => new Date(Date.parse(`${kp}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+async function hVolita(ctx, { id, nimi, kuni }) {
+  const e = await laeEtapp(ctx, id);
+  const n = tekst(nimi, 60);
+  if (n.length < 3) throw new Viga("Kirjuta volitatava nimi.");
+  const tana = ctx.nyyd().slice(0, 10);
+  const lopp = /^\d{4}-\d{2}-\d{2}$/.test(kuni || "") ? kuni : lisaPaevi(e.kuupaev, 1);
+  if (lopp < tana) throw new Viga("Kehtivuse lõpp on minevikus.");
+  if (lopp > lisaPaevi(tana, 30)) throw new Viga("Volitus võib kehtida kuni 30 päeva.");
+  const token = juhuslik(18);
+  const v = { id: juhuslik(6), nimi: n, rasi: await rasi(token), kuni: lopp, loodud: new Date().toISOString(), kes: kes(ctx) };
+  e.volitused = [...(e.volitused || []).filter((x) => !x.tuhistatud), v];
+  logi(ctx, e, `Volitas tulemusi sisestama: ${n} (kuni ${lopp})`);
+  const vastus = await vasta(ctx, e);
+  return { ...vastus, link: `${ctx.base}/vus/tulemused/?e=${encodeURIComponent(e.id)}&v=${token}` };
+}
+
+async function hVolitusTuhista(ctx, { id, volitusId }) {
+  const e = await laeEtapp(ctx, id);
+  const v = (e.volitused || []).find((x) => x.id === volitusId && !x.tuhistatud);
+  if (!v) throw new Viga("Volitust ei leitud.", 404);
+  v.tuhistatud = new Date().toISOString();
+  logi(ctx, e, `Tühistas volituse: ${v.nimi}`);
+  return vasta(ctx, e);
+}
+
 // ---------- toimingute register ----------
 
 // Õigus: 0 = kõik, 1 = vaataja ja üles (lugemine), 2 = haldur (muutmine), 3 = peakorraldaja.
@@ -809,7 +841,12 @@ export const TOIMINGUD = {
   "h-tulemus": [hTulemus, 2],
   "h-lopeta": [hLopeta, 2],
   "h-tyyp": [hTyyp, 3],
+  "h-volita": [hVolita, 2],
+  "h-volitus-tuhista": [hVolitusTuhista, 2],
 };
+
+// Volitatud sisestaja: ainult oma etapi vaade ja tulemused.
+const SISESTAJA = new Set(["h-etapp", "h-tulemus"]);
 
 // peakorraldaja: kõik halduri õigused + etapi tüüp ja punktid.
 const TASE = { vaataja: 1, haldur: 2, peakorraldaja: 3 };
@@ -818,6 +855,11 @@ const TASE = { vaataja: 1, haldur: 2, peakorraldaja: 3 };
 export async function kaivita(ctx, toiming, andmed, roll) {
   const t = TOIMINGUD[toiming];
   if (!t) throw new Viga("Tundmatu toiming.", 404);
+  if (roll === "sisestaja" && t[1] > 0) {
+    if (!SISESTAJA.has(toiming)) throw new Viga("Volitusega saab ainult tulemusi sisestada.", 403);
+    if (!andmed || andmed.id !== ctx.kasutaja?.etapp) throw new Viga("Volitus kehtib teise etapi kohta.", 403);
+    return t[0](ctx, andmed);
+  }
   const tase = roll === true ? 3 : TASE[roll] || 0;
   if (t[1] > tase)
     throw !tase ? new Viga("Selleks on vaja korraldaja õigusi.", 401)
