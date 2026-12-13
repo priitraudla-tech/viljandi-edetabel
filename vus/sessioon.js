@@ -11,9 +11,9 @@
 // lahti ja parooli küsitakse ainult haldusele.
 //
 // Cloudflare Access (valikuline): VUS_ACCESS_TEAM + VUS_ACCESS_AUD, rollid
-// e-posti järgi: VUS_ADMINS (haldur), VUS_VAATAJAD (vaataja).
+// e-posti järgi: VUS_PEAKORRALDAJAD, VUS_ADMINS (haldur), VUS_VAATAJAD (vaataja).
 
-export const ROLLID = ["vaataja", "haldur"];
+export const ROLLID = ["vaataja", "haldur", "peakorraldaja"];
 const KYPSIS = "vus_sess";
 const KESTUS_S = 30 * 86400;
 
@@ -117,6 +117,7 @@ const loend = (s) => String(s || "").toLowerCase().split(/[\s,;]+/).filter(Boole
 async function accessKasutaja(request, env) {
   const email = await accessEmail(request, env).catch(() => null);
   if (!email) return null;
+  if (loend(env.VUS_PEAKORRALDAJAD).includes(email)) return { nimi: email, roll: "peakorraldaja" };
   if (loend(env.VUS_ADMINS).includes(email)) return { nimi: email, roll: "haldur" };
   if (loend(env.VUS_VAATAJAD).includes(email)) return { nimi: email, roll: "vaataja" };
   return null;

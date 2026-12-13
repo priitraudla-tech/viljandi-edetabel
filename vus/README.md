@@ -1,4 +1,4 @@
-# VÜS registreerimine, loos ja ajakava
+# VÜS registreerimine, loos, ajakava ja tulemused
 
 Mängija registreerub etapile ilma kontota (nimi ja e-post), kinnitab e-posti lingiga ja näeb samalt
 isiklikult lingilt oma olekut, loosi ja mänguaegu. Korraldaja loob etapi, haldab osalejaid, loosib
@@ -10,6 +10,7 @@ registreeringuid ei võeta (loobumise järel avaneb koht uuesti).
 | Etapid ja registreerumine | `/vus/` (etapp: `/vus/?e=<id>`) | kõik |
 | Minu registreering | `/vus/minu/?t=<isiklik võti>` | mängija, link tuleb e-postiga |
 | Korraldaja töölaud | `/vus/haldus/` | haldur muudab, vaataja vaatab |
+| Tulemuste sisestamine | `/vus/tulemused/?e=<id>` | haldur sisestab etapi ajal (telefonis) |
 
 ## Lukk ja rollid
 
@@ -18,7 +19,8 @@ staatilisi faile (`functions/vus/_middleware.js`) ja kõiki API toiminguid.
 
 | Roll | Õigus |
 |---|---|
-| `haldur` | kõik: etapid, osalejad, loos, ajakava, avaldamine |
+| `peakorraldaja` | kõik halduri õigused + etapi tüüp (tavaetapp / maakonna MV / Masters) ja punktide kordaja |
+| `haldur` | etapid, osalejad, loos, ajakava, avaldamine, tulemused, etapi lõpetamine |
 | `vaataja` | näeb kõike, sh osalejate kontakte; muuta ei saa (nupud peidus, server vastab 403) |
 
 Kasutajad on saladuses `VUS_KASUTAJAD`, üks inimene rea kohta (parool vähemalt 8 märki, igaühel erinev;
@@ -26,7 +28,8 @@ paroolis võivad olla ka `;` ja `|`). Pane sama väärtus nii Production kui Pre
 
 ```
 Priit Raudla | haldur | pikk-juhuslik-parool-1
-Priit Pihl | vaataja | pikk-juhuslik-parool-2
+Priit Pihl | peakorraldaja | pikk-juhuslik-parool-2
+Kolmas Inimene | vaataja | pikk-juhuslik-parool-3
 ```
 
 Sisselogimine kehtib 30 päeva (HttpOnly küpsis, allkirjastatud selle inimese parooliga). Parooli
@@ -54,6 +57,27 @@ Loosi ja ajakava koostab süsteem automaatselt. Haldur saab seda käsitsi muuta,
     1. ja 2. asetus samas tabelipooles, paaris kaks vaba pääsu.
 - **Võta tagasi:** viimased 20 loosi/ajakava seisu. **Logi:** kes, mida ja millal (300 viimast).
 
+## Tulemused ja etapi lõpetamine
+
+- **Sisestamine** (`/vus/tulemused/`): mängud on kellaaja ja väljaku järjekorras. Puuduta võitjat,
+  kirjuta skoor võitja vaatest (`6-4 6-3`, `7-6(5) 6-4`, `6-4 3-6 10-8`, `w/o`, `4-1 ret.`), Enter.
+  Kaotaja vaatest skoori puhul pakub leht pööramist või teist võitjat. Tulemusi saab sisestada ainult
+  avaldatud loosile; pärast esimest tulemust loosi enam muuta ei saa (ajakava saab).
+- **Kahvel täitub ise:** grupikohad („A1“) ja väljamängude osalised selguvad tulemuste järgi. Kui
+  muudatus muudaks juba mängitud järgmise mängu osalisi, keelatakse see (409): kustuta enne see tulemus.
+- **Viigireegel grupis** (`tulemused.js`, `jarjesta`): võidud → kahe võrdse vahel omavaheline mäng →
+  kolme ja enama vahel omavaheliste mängude võidud, siis omavaheliste mängude geimide vahe → asetus.
+  Tiebreak'i punkte sulgudes ei loeta, otsustav supertiebreak (10-8) loeb ühe geimina. Tabeli all on
+  kirjas, mis järjestuse otsustas.
+- **Punktid:** 100, 70, 50, 40, 30, 26, 23, 21, 19, 17, 16, 15, 14, 13, 12, edasi 1 võrra vähem.
+  Jagatud koht saab kohtade keskmise, ümardatud üles (5.–6. → 28). Kordaja tuleb etapi tüübist
+  (maakonna MV ×2), peakorraldaja saab seda muuta.
+- **Lõpetamine:** kui kõik mängud on mängitud, kirjutab „Lõpeta etapp“ faili
+  `data/turniirid/<kuupäev>.json` (sama vorming mis käsitsi tehtud turniiridel) ja uuendab
+  `data/turniirid/index.json`. Leht kuvab etapi turniiritabelis. Käsitsi tehtud faili üle ei kirjutata.
+  Selleks on Production keskkonnas vaja `GITHUB_TOKEN` (kirjutusõigusega hoidlasse) ja
+  `VUS_GITHUB_REF=main`. Ilma nendeta (näiteks Preview) annab lõpetamine faili allalaadimiseks.
+
 ## Kaks režiimi
 
 - **Demo** (vaikimisi, kuni andmebaas puudub): kõik töötab brauseris, andmed on ainult selles brauseris
@@ -71,7 +95,9 @@ Leht küsib `/api/vus/olek` ja valib režiimi ise.
 | `teenus.js` | toimingud: registreerimine, kinnitus, loobumine, korraldaja toimingud, kirjade tekstid |
 | `pood.js` | režiimi valik, demo andmed ja demo-postkast |
 | `sessioon.js` | serveri pool: kasutajad, rollid, sisselogimise küpsis, sisselogimise leht |
-| `ui.js`, `avalik.js`, `minu.js`, `haldus.js` | lehed |
+| `tulemused.js` | skoor, viigireegel, grupitabelid, lõppjärjestus, punktid, turniirifail |
+| `github.js` | etapi turniirifaili kirjutamine hoidlasse (ainult server) |
+| `ui.js`, `avalik.js`, `minu.js`, `haldus.js`, `tulemusteLeht.js` | lehed |
 | `vus.css` | lisastiil (põhistiil `../style.css`) |
 | `../functions/api/vus/[[path]].js` | Cloudflare Pages Function: D1, Resend, Turnstile, sisselogimine, õigused |
 | `../functions/vus/_middleware.js` | lukk `/vus/*` lehtedele |
@@ -102,7 +128,8 @@ Valikulised sammud:
 7. **Sisselogimine e-posti koodiga (Cloudflare Access)** paroolide kõrvale. Zero Trust → Access →
    Applications → Self-hosted: rakendus teedele `/vus*` ja `/api/vus*`, poliitika „Emails“.
    Muutujad `VUS_ACCESS_TEAM` (näiteks `nimi.cloudflareaccess.com`), `VUS_ACCESS_AUD` (rakenduse
-   Application Audience tag), `VUS_ADMINS` (halduri aadressid) ja `VUS_VAATAJAD` (vaatajate aadressid).
+   Application Audience tag), `VUS_PEAKORRALDAJAD`, `VUS_ADMINS` (halduri aadressid) ja `VUS_VAATAJAD`
+   (vaatajate aadressid).
    Server kontrollib Accessi allkirja, nii et võltsitud päis õigust ei anna.
 
 Kohalik proov päris režiimis: pane `VUS_KASUTAJAD` faili `.dev.vars` (ei lähe gitti) ja

@@ -47,12 +47,20 @@ export function teade(kast, tekst, liik = "") {
   kast.textContent = tekst;
 }
 
+const ROLL = {
+  peakorraldaja: "peakorraldaja",
+  haldur: "haldur",
+  vaataja: "vaataja (saad vaadata, muuta ei saa)",
+};
+export const saabMuuta = (info) => info.reziim !== "live" || ["haldur", "peakorraldaja"].includes(info.kasutaja?.roll);
+export const onPeakorraldaja = (info) => info.reziim !== "live" || info.kasutaja?.roll === "peakorraldaja";
+
 // Sisseloginud kasutaja riba (päris süsteemis)
 function kasutajaRiba(k) {
   const riba = el("div", { class: "vus-demo vus-kasutaja", role: "note" },
     el("p", {},
       el("b", { text: k.nimi }),
-      ` · ${k.roll === "haldur" ? "haldur" : "vaataja (saad vaadata, muuta ei saa)"}`),
+      ` · ${ROLL[k.roll] || ROLL.vaataja}`),
     el("div", { class: "vus-demo-nupud" },
       el("button", {
         class: "vus-btn ghost small", type: "button", text: "Logi välja",
@@ -132,14 +140,16 @@ export const silt = (s) => {
 function kahvliMang(m, { esile, seemned, aeg, finaal, vaba }) {
   const rida = (nimi, kohatait) => {
     const seeme = nimi && seemned ? seemned[nimi] : null;
-    return el("div", { class: `br-player${!nimi && !kohatait ? " is-bye" : ""}${nimi && nimi === esile ? " vus-esile" : ""}` },
+    const tulemus = m?.voitja && nimi ? (nimi === m.voitja ? " is-winner" : " is-loser") : "";
+    return el("div", { class: `br-player${!nimi && !kohatait ? " is-bye" : ""}${tulemus}${nimi && nimi === esile ? " vus-esile" : ""}` },
       el("span", { class: "br-name" },
         nimi ? el("span", { text: nimi }) : el("i", { text: kohatait ? silt(kohatait) : "vaba pääs" }),
-        seeme ? el("span", { class: "br-seed", text: ` ${seeme}` }) : null));
+        seeme ? el("span", { class: "br-seed", text: ` ${seeme}` }) : null),
+      tulemus === " is-winner" ? el("span", { class: "br-score", text: m.skoor || "✓" }) : null);
   };
   if (vaba) return el("div", { class: "br-match is-faded" }, rida(vaba), rida(null));
   return el("div", { class: `br-match${finaal ? " is-final" : ""}` },
-    aeg ? el("div", { class: "vus-br-aeg", text: aeg }) : null,
+    aeg && !m.voitja ? el("div", { class: "vus-br-aeg", text: aeg }) : null,
     rida(m.p1, m.s1), rida(m.p2, m.s2));
 }
 
@@ -256,6 +266,69 @@ export function kuvaAjakava(loos, ajakava, seaded, { esile, valik } = {}) {
   const viimane = slotid.length ? slotid[slotid.length - 1] : 0;
   wrap.append(el("p", { class: "footnote", text: `Mänguaeg ${seaded.pikkus} min. Viimane mäng algab ${kell(seaded, viimane)}, lõpp umbes ${kell(seaded, viimane + 1)}.` }));
   return wrap;
+}
+
+// ---------- tulemused ----------
+
+// Loos, kus mängude osalised ja tulemused on seisust täidetud (kahvli jaoks).
+export function taidetudLoos(loos, mangud) {
+  const t = Object.fromEntries((mangud || []).map((m) => [m.id, m]));
+  return { ...loos, mangud: loos.mangud.map((m) => ({ ...m, ...(t[m.id] || {}) })) };
+}
+
+const kohtTekst = (r) => (r.kohtLopp > r.koht ? `${r.koht}.–${r.kohtLopp}.` : `${r.koht}.`);
+
+function ringiTabel(g, { esile, valmisPealkiri } = {}) {
+  return el("section", { class: "vus-card vus-ringtabel" },
+    el("h3", {}, g.nimi, " ", g.valmis ? margis(valmisPealkiri || "Valmis", "ok") : null),
+    el("div", { class: "vus-tabelid" },
+      el("table", { class: "vus-tabel vus-seis" },
+        el("thead", {}, el("tr", {},
+          el("th", { text: "#" }), el("th", { text: "Mängija" }),
+          el("th", { class: "nr", text: "M" }), el("th", { class: "nr", text: "V" }), el("th", { class: "nr", text: "K" }),
+          el("th", { class: "nr", text: "Geimid" }))),
+        el("tbody", {}, g.read.map((r) =>
+          el("tr", { class: r.mangija === esile ? "vus-esile" : "" },
+            el("td", { text: g.valmis ? String((g.algus || 1) + r.koht - 1) : "" }),
+            el("td", { text: r.mangija }),
+            el("td", { class: "nr", text: String(r.mangitud) }),
+            el("td", { class: "nr", text: String(r.voidud) }),
+            el("td", { class: "nr", text: String(r.kaotused) }),
+            el("td", { class: "nr", text: `${r.geimidV}:${r.geimidK}` })))))),
+    g.selgitus?.length
+      ? el("ul", { class: "vus-selgitus" }, g.selgitus.map((x) => el("li", { text: x })))
+      : null);
+}
+
+// Grupitabelid (ja kolmese kohagrupi tabelid) koos viigireegli selgitusega.
+export function kuvaTabelid(s, { esile } = {}) {
+  const tabelid = [...(s.grupid || []), ...(s.kohaGrupid || [])];
+  if (!tabelid.length) return null;
+  return el("div", { class: "vus-grupid vus-tabelgrid" }, tabelid.map((g) => ringiTabel(g, { esile })));
+}
+
+export function kuvaLopp(s, { esile, tyyp } = {}) {
+  if (!s.lopp?.length) return null;
+  return el("div", { class: "vus-card" },
+    el("div", { class: "vus-tabelid" },
+      el("table", { class: "vus-tabel vus-seis" },
+        el("thead", {}, el("tr", {}, el("th", { text: "Koht" }), el("th", { text: "Mängija" }), el("th", { class: "nr", text: "Punktid" }))),
+        el("tbody", {}, s.lopp.map((r) =>
+          el("tr", { class: r.mangija === esile ? "vus-esile" : "" },
+            el("td", { text: kohtTekst(r) }), el("td", { text: r.mangija }), el("td", { class: "nr", text: String(r.punktid) })))))),
+    el("p", { class: "footnote", text: `${s.valmis ? "Lõplik järjestus." : "Selgunud kohad, etapp käib."}${tyyp ? ` ${tyyp}.` : ""} Jagatud koha punktid on kohtade punktide keskmine.` }));
+}
+
+// Avaliku lehe tulemuste plokk: lõppjärjestus, tabelid ja kahvel.
+export function kuvaTulemused(loos, t, { esile } = {}) {
+  if (!t || !t.mangud.some((m) => m.voitja)) return null;
+  const tehtud = t.mangud.filter((m) => m.voitja).length;
+  const k = kuvaKahvel(taidetudLoos(loos, t.mangud), { esile });
+  return el("div", { class: "vus-tulemused" },
+    el("p", { class: "muted", text: t.valmis ? "Kõik mängud on mängitud." : `Mängitud ${tehtud} / ${loos.mangud.length} mängu. Leht näitab seisu laadimise hetkel.` }),
+    kuvaLopp(t, { esile }),
+    kuvaTabelid(t, { esile }),
+    k);
 }
 
 export function etapiInfo(e) {

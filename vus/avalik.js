@@ -2,7 +2,7 @@
 
 import { kutsu, edetabel, BAAS } from "./pood.js";
 import {
-  $, el, asenda, OLEK, margis, teade, demoRiba, kuvaLoos, kuvaAjakava, loosiLegend, etapiInfo, laadimine, vigaKasti,
+  $, el, asenda, OLEK, margis, teade, demoRiba, kuvaLoos, kuvaAjakava, loosiLegend, etapiInfo, laadimine, vigaKasti, kuvaTulemused,
   kuupaevTekst,
 } from "./ui.js";
 
@@ -131,6 +131,8 @@ async function etapp(id) {
   asenda(vaade, el("div", { class: "vus-kaks" }, vasak, parem));
 
   if (e.avalik) {
+    const t = kuvaTulemused(e.avalik.loos, e.tulemused);
+    if (t) vaade.append(el("h2", { text: e.tulemused.valmis ? "Tulemused" : "Tulemused (etapp käib)" }), t);
     vaade.append(
       el("h2", { text: "Loos" }), kuvaLoos(e.avalik.loos, { ajakava: e.avalik.ajakava, seaded: e.avalik.seaded }),
       el("h2", { text: "Ajakava" }), kuvaAjakava(e.avalik.loos, e.avalik.ajakava, e.avalik.seaded), loosiLegend());

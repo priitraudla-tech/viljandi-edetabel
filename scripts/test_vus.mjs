@@ -225,6 +225,137 @@ console.log("teenus: käsitsi tööriistad");
   kontroll(await kood(() => v("h-tagasi", { id: e.id })) === 403 && await kood(() => v("h-lukk", { id: e.id, koik: true })) === 403, "vaataja ei saa lukke ega tagasivõtmist");
 }
 
+console.log("tulemused: skoor, punktid, viigireegel, lõppjärjestus");
+{
+  const T = await import("../vus/tulemused.js");
+  kontroll(T.normSkoor(" 6:4  7–6 ( 5 ) ") === "6-4 7-6(5)" && T.normSkoor("W.O.") === "w/o" && T.normSkoor("4-1 katk") === "4-1 ret.", "skoori normaliseerimine");
+  await eeldaViga(() => T.normSkoor("4-6 3-6"), "kaotaja vaatest skoor lükatakse tagasi");
+  await eeldaViga(() => T.normSkoor("kuus-neli"), "vigane skoor");
+  kontroll(JSON.stringify(T.geimid("6-4 3-6 10-8")) === "[10,10]" && JSON.stringify(T.geimid("7-6(5) 6-3")) === "[13,9]", "geimid: tiebreak sulgudes ei loe, supertiebreak = 1 geim");
+  kontroll(T.punktid(1) === 100 && T.punktid(5, 6) === 28 && T.punktid(14, 15) === 13 && T.punktid(6, 7) === 25 && T.punktid(1, 1, 2) === 200, "punktid: jagatud koht = keskmine üles ümardatud, MV ×2");
+  const r = (v, k, sk) => ({ voitja: v, kaotaja: k, skoor: sk });
+  const j = T.jarjesta(["A", "B", "C", "D"], [r("A", "B", "6-0"), r("B", "C", "6-0"), r("C", "A", "6-4"), r("A", "D", "6-0"), r("B", "D", "6-0"), r("C", "D", "6-0")], { A: 1, B: 2, C: 3, D: 4 });
+  // A +6 −2 = +4, B −6 +6 = 0, C +2 −6 = −4
+  kontroll(j.jarjekord.join("") === "ABCD" && j.selgitus.some((x) => /geimide vahe/.test(x)), `kolme viik: geimide vahe otsustab (${j.jarjekord.join("")})`);
+  const j2 = T.jarjesta(["A", "B", "C"], [r("B", "A", "6-4"), r("A", "C", "6-0"), r("B", "C", "6-0")], {});
+  kontroll(j2.jarjekord.join("") === "BAC" && !j2.selgitus.length, "viigita järjestus ilma selgituseta");
+  const j3 = T.jarjesta(["A", "B", "C", "D"], [r("A", "B", "6-0"), r("B", "A", "6-0"), r("A", "C", "6-0"), r("C", "D", "6-0"), r("B", "D", "6-0"), r("D", "C", "6-0")], {});
+  kontroll(j3.selgitus.some((x) => /omavaheline mäng/.test(x)), "kahe viik: omavaheline mäng");
+  // iga formaat lõpuni: alati võidab p1
+  let korras = true;
+  for (const n of [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16]) {
+    for (const f of core.sobivadFormaadid(n)) {
+      const l = core.loosi(core.aseta(nimed.slice(0, n), nimed, "t"), f, "t");
+      const tul = {};
+      for (let i = 0; i < 10; i++) for (const m of T.seis(l, tul).mangud) if (!tul[m.id] && m.p1 && m.p2) tul[m.id] = { voitja: m.p1, skoor: "6-4" };
+      const s = T.seis(l, tul);
+      const fail = T.turniirifail({ nimi: "12. etapp", kuupaev: "2099-01-01", loos: l }, s);
+      const kohad = new Set(s.lopp.map((x) => x.mangija));
+      if (!s.valmis || s.lopp.length !== n || kohad.size !== n || fail.loppjarjestus.length !== n || s.vigased.length) {
+        korras = false;
+        console.log(`    ${n} ${f}: valmis=${s.valmis} lopp=${s.lopp.length}`);
+      }
+    }
+  }
+  kontroll(korras, "kõik formaadid 3–16: tulemustega lõppjärjestus, iga mängija üks kord");
+  const ko = core.loosi(core.aseta(nimed.slice(0, 6), nimed, "k"), "ko", "k");
+  const tk = {};
+  for (let i = 0; i < 5; i++) for (const m of T.seis(ko, tk).mangud) if (!tk[m.id] && m.p1 && m.p2) tk[m.id] = { voitja: m.p1, skoor: "6-4" };
+  const sk = T.seis(ko, tk);
+  const viis = sk.lopp.filter((x) => x.koht === 5);
+  kontroll(viis.length === 2 && viis.every((x) => x.kohtLopp === 6 && x.punktid === 28), "KO 6: veerandfinaali kaotajad jagavad 5.–6. kohta (28 p)");
+  const fk = T.turniirifail({ nimi: "3. etapp", kuupaev: "2099-01-01", loos: ko, koht: "Kaalu" }, sk);
+  kontroll(fk.turniir.etapp === 3 && fk.turniir.tarkvara === "VÜS süsteem" && fk.pohitabel.finaal.match === "F" && fk.loppjarjestus.some((x) => x.koht === "5-6"), "turniirifail: lehe vorming (pohitabel, loppjarjestus 5-6)");
+  const g = core.loosi(core.aseta(nimed.slice(0, 8), nimed, "g"), "g2x", "g");
+  const tg = {};
+  for (let i = 0; i < 6; i++) for (const m of T.seis(g, tg).mangud) if (!tg[m.id] && m.p1 && m.p2) tg[m.id] = { voitja: m.p1, skoor: "6-4" };
+  const grupimang = g.mangud.find((m) => m.faas === "grupp");
+  const ilma = { ...tg };
+  delete ilma[grupimang.id];
+  const katki = T.kehtetuks(g, tg, ilma);
+  kontroll(katki.length > 0 && katki.every((id) => !id.startsWith("A") && g.mangud.find((m) => m.id === id).faas !== "grupp"), `kehtetuks: grupitulemuse kustutamine tuvastab väljamängud (${katki.join(", ")})`);
+}
+
+console.log("teenus: tulemused, etapi tüüp, lõpetamine");
+{
+  const ctx = { repo: malurepo(), base: "https://x", nyyd: () => tallinnaAeg(), testreziim: true, saada: async () => {}, kasutaja: { nimi: "Priit Pihl", roll: "peakorraldaja" } };
+  const pk = (t, a) => kaivita(ctx, t, a, "peakorraldaja");
+  const ha = (t, a) => kaivita(ctx, t, a, "haldur");
+  const va = (t, a) => kaivita(ctx, t, a, "vaataja");
+  const avalik = (t, a) => kaivita(ctx, t, a, null);
+  const kood = async (f) => { try { await f(); return 200; } catch (e) { return e.kood; } };
+  const { etapp: e } = await ha("h-salvesta-etapp", { nimi: "12. etapp", kuupaev: "2099-03-10", valjakud: "V1\nV2", max: 12 });
+  for (const n of nimed.slice(0, 8)) await ha("h-lisa-osaleja", { id: e.id, nimi: n });
+  await ha("h-olek", { id: e.id, olek: "suletud" });
+  let x = (await ha("h-loosi", { id: e.id, formaat: "g2x", seeme: "t", edetabel: nimed })).etapp;
+  const g1 = x.seis.mangud.find((m) => m.faas === "grupp");
+  kontroll(await kood(() => ha("h-tulemus", { id: e.id, mangId: g1.id, voitja: g1.p1, skoor: "6-4" })) === 400, "avaldamata loosile tulemust ei saa");
+  await ha("h-avalda", { id: e.id });
+  kontroll(await kood(() => ha("h-tulemus", { id: e.id, mangId: g1.id, voitja: "Keegi Teine", skoor: "6-4" })) === 400, "võitja peab olema mängu osaline");
+  kontroll(await kood(() => ha("h-tulemus", { id: e.id, mangId: g1.id, voitja: g1.p1, skoor: "4-6 2-6" })) === 400, "kaotaja vaatest skoor → 400");
+  kontroll(await kood(() => va("h-tulemus", { id: e.id, mangId: g1.id, voitja: g1.p1, skoor: "6-4" })) === 403, "vaataja ei saa tulemust sisestada");
+  x = (await ha("h-tulemus", { id: e.id, mangId: g1.id, voitja: g1.p1, skoor: "6:4" })).etapp;
+  kontroll(x.tulemused[g1.id].skoor === "6-4" && x.tulemused[g1.id].kes === "Priit Pihl" && /^Tulemus:/.test(x.tagasi), "tulemus salvestatud, kes ja tagasi-silt");
+  const av = (await avalik("etapp", { id: e.id })).etapp;
+  kontroll(av.tulemused.mangud.find((m) => m.id === g1.id).voitja === g1.p1 && !JSON.stringify(av.tulemused).includes("Priit Pihl"), "avalik leht näeb tulemust, sisestaja nime mitte");
+  kontroll(await kood(() => ha("h-loosi", { id: e.id, formaat: "g2x", seeme: "uus", edetabel: nimed })) === 400, "tulemuste järel loosi muuta ei saa");
+  x = (await ha("h-tagasi", { id: e.id })).etapp;
+  kontroll(!x.tulemused[g1.id], "tagasivõtmine eemaldab tulemuse");
+  kontroll(await kood(() => ha("h-tyyp", { id: e.id, tyyp: "mv" })) === 403, "haldur ei saa etapi tüüpi muuta");
+  x = (await pk("h-tyyp", { id: e.id, tyyp: "mv" })).etapp;
+  kontroll(x.tyyp === "mv" && x.kordaja === 2, "peakorraldaja: maakonna MV, kordaja 2");
+  kontroll(await kood(() => ha("h-lopeta", { id: e.id })) === 400, "pooleli etappi lõpetada ei saa");
+  const sisesta = async () => {
+    for (let i = 0; i < 6; i++) {
+      const s = (await ha("h-etapp", { id: e.id })).etapp.seis;
+      for (const m of s.mangud) if (!m.voitja && m.p1 && m.p2) await ha("h-tulemus", { id: e.id, mangId: m.id, voitja: m.p1, skoor: "6-3" });
+    }
+  };
+  await sisesta();
+  x = (await ha("h-etapp", { id: e.id })).etapp;
+  const gm = x.seis.mangud.find((m) => m.faas === "grupp");
+  kontroll(await kood(() => ha("h-tulemus", { id: e.id, mangId: gm.id, voitja: null })) === 409, "grupitulemuse kustutamine pärast väljamänge → 409 (sõltuvad mängud)");
+  kontroll((await ha("h-etapp", { id: e.id })).etapp.tulemused[gm.id], "keelatud kustutamine ei salvestunud");
+  kontroll(x.seis.valmis && x.seis.lopp[0].punktid === 200, "kõik sisestatud, võitja 200 p (MV)");
+  let l = await ha("h-lopeta", { id: e.id });
+  kontroll(/Testrežiim/.test(l.teade) && l.fail.loppjarjestus.length === 8 && l.fail.turniir.tyyp === "mv" && l.etapp.lopetatud, "lõpetamine ilma GitHubita: fail allalaadimiseks");
+  const salvestatud = [];
+  ctx.github = { salvestaTurniir: async (k, f) => { salvestatud.push([k, f]); return "abc123"; } };
+  l = await ha("h-lopeta", { id: e.id });
+  kontroll(salvestatud[0][0] === "2099-03-10" && l.etapp.lopetatud.commit === "abc123" && /data\/turniirid\/2099-03-10\.json/.test(l.teade), "lõpetamine GitHubiga: fail kirjutatakse");
+  ctx.github = { salvestaTurniir: async () => { throw Object.assign(new Error("Fail on käsitsi tehtud."), { kood: 409 }); } };
+  kontroll(await kood(() => ha("h-lopeta", { id: e.id })) === 409, "GitHubi keeldumine jõuab kasutajani (409)");
+}
+
+console.log("GitHub: turniirifaili kirjutamine");
+{
+  const { github } = await import("../vus/github.js");
+  kontroll(github({ GITHUB_TOKEN: "x" }) === null, "ilma VUS_GITHUB_REF-ita GitHubi ei kirjutata (eelvaade)");
+  const failid = { "data/turniirid/index.json": JSON.stringify([{ date: "2099-01-01", label: "x" }, { date: "2099-12-01", label: "y" }]) };
+  const kutsed = [];
+  const fetchFn = async (url, init = {}) => {
+    const tee = decodeURIComponent(new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+\/contents\//, ""));
+    kutsed.push([init.method || "GET", tee]);
+    if ((init.method || "GET") === "GET") {
+      if (!(tee in failid)) return new Response("{}", { status: 404 });
+      return new Response(JSON.stringify({ sha: "s1", content: Buffer.from(failid[tee]).toString("base64") }));
+    }
+    const b = JSON.parse(init.body);
+    failid[tee] = Buffer.from(b.content, "base64").toString();
+    return new Response(JSON.stringify({ commit: { sha: "c1" } }));
+  };
+  const gh = github({ GITHUB_TOKEN: "x", VUS_GITHUB_REF: "main" }, fetchFn);
+  const fail = { turniir: { nimi: "12. etapp", etapp: 12, tarkvara: "VÜS süsteem" }, loppjarjestus: [{}, {}, {}] };
+  const c = await gh.salvestaTurniir("2099-03-10", fail);
+  const ix = JSON.parse(failid["data/turniirid/index.json"]);
+  kontroll(c === "c1" && JSON.parse(failid["data/turniirid/2099-03-10.json"]).turniir.nimi === "12. etapp", "fail kirjutatud");
+  kontroll(ix.map((k) => k.date).join() === "2099-01-01,2099-03-10,2099-12-01" && ix[1].label === "12. etapp 10.03.2099" && ix[1].osalejaid === 3, "indeks uuendatud ja järjestatud");
+  failid["data/turniirid/2099-04-01.json"] = JSON.stringify({ turniir: { tarkvara: "tournamentsoftware" } });
+  await eeldaViga(() => gh.salvestaTurniir("2099-04-01", fail), "käsitsi tehtud faili üle ei kirjutata");
+  await gh.salvestaTurniir("2099-03-10", fail);
+  kontroll(JSON.parse(failid["data/turniirid/index.json"]).filter((k) => k.date === "2099-03-10").length === 1, "uuesti lõpetamine kirjutab üle, indeksis üks kirje");
+}
+
 // ---------- API + SQLite ----------
 
 function d1(db) {
@@ -326,6 +457,7 @@ console.log("Lukk: /vus/* middleware");
   kontroll((await leht("/vus/minu/", env, { cookie })).tekst === "<h1>leht</h1>", "sisseloginul leht avaneb");
   const av = { ...env, VUS_AVALIK: "1" };
   kontroll((await leht("/vus/", av)).status === 200 && (await leht("/vus/haldus/", av)).status === 401, "avalikuks tehtuna: haldus jääb lukku");
+  kontroll((await leht("/vus/tulemused/", av)).status === 401, "avalikuks tehtuna: tulemuste sisestamine jääb lukku");
 }
 
 console.log(`\n${ok} OK, ${vigu} viga`);

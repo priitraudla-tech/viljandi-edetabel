@@ -3,7 +3,7 @@
 import { kutsu, BAAS } from "./pood.js";
 import { ics, minutid } from "./core.js";
 import {
-  $, el, asenda, REG_OLEK, margis, teade, demoRiba, kuvaLoos, kuvaAjakava, loosiLegend, etapiInfo, laadimine, vigaKasti,
+  $, el, asenda, REG_OLEK, margis, teade, demoRiba, kuvaLoos, kuvaAjakava, loosiLegend, etapiInfo, laadimine, vigaKasti, kuvaTulemused,
 } from "./ui.js";
 
 const vaade = $("#vaade");
@@ -67,6 +67,7 @@ async function kuva() {
   asenda(vaade, el("div", { class: "vus-kaks" }, olekuKaart, etapiKaart));
 
   if (e.avalik && r.olek === "osaleja") {
+    const tulemused = kuvaTulemused(e.avalik.loos, e.tulemused, { esile: r.nimi });
     vaade.append(
       el("h2", { text: "Minu mängud" }),
       mangud.length
@@ -76,6 +77,7 @@ async function kuva() {
           el("div", { class: "vus-nupurida" }, kalendrisse(e, mangud)),
           el("p", { class: "muted small", text: "Väljamängude ajad selguvad gruppide järel; vaata etapi päeval ajakava." }))
         : el("p", { class: "muted", text: "Sinu mänge ajakavas pole." }),
+      ...(tulemused ? [el("h2", { text: "Tulemused" }), tulemused] : []),
       el("h2", { text: "Loos" }), kuvaLoos(e.avalik.loos, { esile: r.nimi, ajakava: e.avalik.ajakava, seaded: e.avalik.seaded }),
       el("h2", { text: "Ajakava" }), kuvaAjakava(e.avalik.loos, e.avalik.ajakava, e.avalik.seaded, { esile: r.nimi }),
       loosiLegend());

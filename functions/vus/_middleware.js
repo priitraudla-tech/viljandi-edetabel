@@ -1,6 +1,6 @@
 // Lukk /vus/* lehtedele (Cloudflare Pages Functions middleware).
 // Kuni VUS_AVALIK=1, näeb lehti ainult sisseloginud kasutaja. Pärast seda on
-// avalikud lehed lahti ja parooli küsitakse ainult /vus/haldus/ jaoks.
+// avalikud lehed lahti ja parooli küsitakse ainult /vus/haldus/ ja /vus/tulemused/ jaoks.
 // Ilma D1 ja kasutajateta (näiteks eelvaates) on lehed lahti ja töötavad demona.
 
 import { kasutaja, lukus, avalik, seadistamata, sisselogimisLeht, seadistamataLeht } from "../../vus/sessioon.js";
@@ -17,7 +17,7 @@ const leht = (sisu, status) =>
 
 export async function onRequest({ request, env, next }) {
   const tee = new URL(request.url).pathname;
-  const haldus = /^\/vus\/haldus(\/|$)/.test(tee);
+  const haldus = /^\/vus\/(haldus|tulemused)(\/|$)/.test(tee);
   const vajabLukku = lukus(env) || (avalik(env) && haldus && !!env.VUS_DB);
   if (!vajabLukku) return next();
   if (seadistamata(env)) return leht(seadistamataLeht(), 503);

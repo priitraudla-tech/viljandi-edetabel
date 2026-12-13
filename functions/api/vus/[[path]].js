@@ -10,8 +10,10 @@
 //            VUS_ACCESS_TEAM, VUS_ACCESS_AUD  Cloudflare Access (valikuline), VUS_ADMINS / VUS_VAATAJAD
 //            RESEND_API_KEY, VUS_FROM     kirjade saatmine (Resend); VUS_REPLY_TO valikuline
 //            TURNSTILE_SITEKEY, TURNSTILE_SECRET  robotitõrje registreerimisvormil
+//            GITHUB_TOKEN + VUS_GITHUB_REF  etapi tulemused hoidlasse (ainult Production, vt vus/github.js)
 //            VUS_TESTREZIIM=1             näita kinnituslinki vastuses ka siis, kui kirjad lähevad välja
 
+import { github } from "../../../vus/github.js";
 import { kaivita, tallinnaAeg } from "../../../vus/teenus.js";
 import { kasutaja, lukus, avalik, leiaParooliga, looKypsis, kustutaKypsis } from "../../../vus/sessioon.js";
 
@@ -194,6 +196,7 @@ export async function onRequest(context) {
     testreziim: kirjad.testreziim,
     saada: kirjad.saada,
     kasutaja: keegi,
+    github: github(env),
   };
   try {
     return vastus(await kaivita(ctx, toiming, andmed, keegi?.roll || null));

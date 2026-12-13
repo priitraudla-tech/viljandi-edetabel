@@ -5,7 +5,7 @@ import { FORMAADID, vaikeFormaat, kell, osalised } from "./core.js";
 import { juhuslik } from "./teenus.js";
 import {
   $, el, asenda, OLEK, REG_OLEK, margis, teade, demoRiba, kuvaLoos, kuvaKahvel, kuvaAjakava, loosiLegend, laadimine, vigaKasti,
-  kuupaevTekst,
+  kuupaevTekst, saabMuuta as rolliga,
 } from "./ui.js";
 
 const vaade = $("#vaade");
@@ -134,9 +134,11 @@ function kuvaEtapp() {
     el("h2", { style: "margin-top:4px", text: e.nimi }),
     el("p", {}, margis(OLEK[e.olek] || e.olek, e.olek === "avatud" ? "ok" : ""),
       " ", e.muudetud && e.avalik ? margis("Avaldamata muudatused", "hoiatus") : null,
+      e.lopetatud ? margis("Lõpetatud", "ok") : null,
       el("span", { class: "muted", text: ` ${kuupaevTekst(e.kuupaev)} · ${e.koht || ""}` })),
     el("div", { class: "vus-tegevus" },
       el("div", { class: "vus-nupurida" }, tegevused,
+        e.loos ? el("a", { class: "vus-btn", href: `${BAAS}/vus/tulemused/?e=${encodeURIComponent(e.id)}`, text: "Tulemused →" }) : null,
         el("a", { class: "vus-btn ghost", href: `${BAAS}/vus/?e=${encodeURIComponent(e.id)}`, target: "_blank", text: "Avalik leht ↗" })),
       status),
     el("div", { class: "vus-tabs" },
@@ -277,6 +279,12 @@ async function loosVaade(sisu) {
   if (saabMuuta && (e.olek === "avatud" || e.olek === "mustand"))
     blokk.push(el("p", { class: "vus-hoiatus", text: "Registreerimine on veel avatud. Sulge registreerimine enne loosimist." }));
   if (!saabMuuta && !e.loos) blokk.push(el("p", { class: "muted", text: "Loos on veel tegemata." }));
+  // Tulemuste järel on loos lukus (server keelab niikuinii).
+  const tulemusi = Object.keys(e.tulemused || {}).length;
+  const muudaLoosi = saabMuuta && !tulemusi;
+  if (saabMuuta && tulemusi)
+    blokk.push(el("p", { class: "vus-hoiatus" }, `Tulemusi on sisestatud (${tulemusi}), loos on lukus. Seisu näed `,
+      el("a", { href: `${BAAS}/vus/tulemused/?e=${encodeURIComponent(e.id)}`, text: "tulemuste lehel" }), "."));
 
   const formaat = el("select", {}, e.sobivad.map((id) =>
     el("option", { value: id, text: `${FORMAADID[id].nimi}${id === vaikeFormaat(n) ? " (soovitus)" : ""}`, selected: id === (e.loos?.formaat || vaikeFormaat(n)) })));
@@ -298,7 +306,7 @@ async function loosVaade(sisu) {
       }, status));
     },
   });
-  if (saabMuuta) blokk.push(el("section", { class: "vus-card vus-vorm" },
+  if (muudaLoosi) blokk.push(el("section", { class: "vus-card vus-vorm" },
     el("p", { style: "margin:0", text: `Osalejaid ${n}. Asetus tuleb VÜS edetabelist loosimise hetkel; edetabelist puuduvad loositakse viimasteks.` }),
     e.sobivad.length
       ? el("div", { class: "vus-vali" },
@@ -311,7 +319,7 @@ async function loosVaade(sisu) {
 
   if (e.loos) {
     blokk.push(el("h2", { text: "Loosi tulemus" }), reegliPaneel(e));
-    if (saabMuuta) {
+    if (muudaLoosi) {
       blokk.push(el("p", { class: "muted small", text: e.loos.formaat === "ko"
         ? "Tõsta mängijat: lohista ta teisele kohale või puuduta mängijat ja siis sihtkohta. Kohal olev mängija vahetab koha. 🔒 = jääb uues loosis paika."
         : "Tõsta mängijat: lohista ta teise mängija peale (vahetavad) või grupi pealkirjale (tõstab gruppi). Telefonis puuduta mängijat ja siis sihtkohta. 🔒 = jääb uues loosis paika." }));
@@ -605,7 +613,7 @@ function seadeVorm(e, kast = vaade) {
   info = await demoRiba();
   laadimine(vaade);
   try {
-    saabMuuta = info.reziim !== "live" || info.kasutaja?.roll === "haldur";
+    saabMuuta = rolliga(info);
     const id = new URLSearchParams(location.search).get("e");
     if (id) {
       const { etapid } = await toiming("h-etapid");
