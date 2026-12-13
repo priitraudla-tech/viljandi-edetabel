@@ -74,7 +74,7 @@ function avalikEtapp(e, regs, nyyd) {
     max: e.max || null,
     olek: tegelikOlek(e, nyyd),
     osalejad: r.filter((x) => x.olek === "osaleja").map((x) => x.nimi),
-    ootel: r.filter((x) => x.olek === "ootel").length,
+    taid: !!e.max && r.filter((x) => x.olek === "osaleja").length >= e.max,
     avalik: e.avalik || null,
   };
 }
@@ -109,29 +109,9 @@ function allkiri(e) {
   return `\n\n—\n${e.nimi} · ${kuupaevTekst(e.kuupaev)} · ${e.koht}\nViljandi üksikmängu sari (VÜS)`;
 }
 
-// Kohapaigutus kinnitamisel: osaleja või ootenimekiri.
-function paiguta(e, r, regs) {
-  const teisi = regs.filter((x) => x.olek === "osaleja" && x.id !== r.id).length;
-  const loositud = ["loositud", "avaldatud"].includes(e.olek);
-  r.olek = loositud || (e.max && teisi >= e.max) ? "ootel" : "osaleja";
-  r.kinnitatud = new Date().toISOString();
-}
-
-async function edutaOotelt(ctx, e) {
-  const regs = await ctx.repo.registreeringud(e.id);
-  const osalejaid = regs.filter((x) => x.olek === "osaleja").length;
-  if (e.max && osalejaid >= e.max) return;
-  const jargmine = jarjestatud(regs).find((x) => x.olek === "ootel");
-  if (!jargmine) return;
-  jargmine.olek = "osaleja";
-  await ctx.repo.salvestaReg(jargmine);
-  if (jargmine.email)
-    await ctx.saada({
-      kellele: jargmine.email,
-      teema: `Vabanes koht: ${e.nimi}`,
-      tekst: `Tere, ${jargmine.nimi}!\n\nEtapil vabanes koht ja sa oled nüüd osalejate nimekirjas.\nOma registreeringut näed samalt isiklikult lingilt, mille said registreerudes.${allkiri(e)}`,
-    });
-}
+// Ootenimekirja ei ole: kui kohad on täis, uusi osalejaid ei võeta.
+const osalejaid = (regs, ilma) => regs.filter((x) => x.olek === "osaleja" && x.id !== ilma).length;
+const kohadTais = (e, regs, ilma) => !!e.max && osalejaid(regs, ilma) >= e.max;
 
 // ---------- mängija toimingud ----------
 
@@ -165,8 +145,9 @@ async function registreeru(ctx, a) {
   if (!a.noustun) throw new Viga("Registreerumiseks on vaja nõusolekut andmete kasutamisega.");
 
   const regs = await ctx.repo.registreeringud(e.id);
-  const token = juhuslik();
   let r = regs.find((x) => x.email === email && x.olek !== "loobunud");
+  if (!(r && r.olek === "osaleja") && kohadTais(e, regs)) throw new Viga("Kohad on täis.");
+  const token = juhuslik();
   if (r) {
     r.tokenRasi = await rasi(token);
   } else {
@@ -195,28 +176,33 @@ async function registreeru(ctx, a) {
 async function minu(ctx, { t }) {
   const { r, e } = await leiaTokeniga(ctx, t);
   let kinnitati = false;
+  let taid = false;
   if (r.olek === "kinnitamata") {
-    paiguta(e, r, await ctx.repo.registreeringud(e.id));
-    await ctx.repo.salvestaReg(r);
-    kinnitati = true;
-    await ctx.saada({
-      kellele: r.email,
-      teema: r.olek === "osaleja" ? `Oled kirjas: ${e.nimi}` : `Ootenimekirjas: ${e.nimi}`,
-      tekst:
-        (r.olek === "osaleja"
-          ? `Tere, ${r.nimi}!\n\nRegistreering on kinnitatud, oled osalejate nimekirjas.`
-          : `Tere, ${r.nimi}!\n\nEtapp on täis, oled ootenimekirjas. Kui keegi loobub, saad kirja.`) +
-        `\nLoosi ja ajakava saadame pärast registreerimise sulgumist.\nIsiklik leht: sama link, millega registreeringu kinnitasid.${allkiri(e)}`,
-    });
+    const koik = await ctx.repo.registreeringud(e.id);
+    if (tegelikOlek(e, ctx.nyyd()) !== "avatud" || kohadTais(e, koik, r.id)) {
+      taid = true;
+    } else {
+      r.olek = "osaleja";
+      r.kinnitatud = new Date().toISOString();
+      await ctx.repo.salvestaReg(r);
+      kinnitati = true;
+      await ctx.saada({
+        kellele: r.email,
+        teema: `Oled kirjas: ${e.nimi}`,
+        tekst:
+          `Tere, ${r.nimi}!\n\nRegistreering on kinnitatud, oled osalejate nimekirjas.` +
+          `\nLoosi ja ajakava saadame pärast registreerimise sulgumist.\nIsiklik leht: sama link, millega registreeringu kinnitasid.${allkiri(e)}`,
+      });
+    }
   }
   const regs = jarjestatud(await ctx.repo.registreeringud(e.id));
-  const ootejrk = r.olek === "ootel" ? regs.filter((x) => x.olek === "ootel").findIndex((x) => x.id === r.id) + 1 : null;
   const avalik = avalikEtapp(e, regs, ctx.nyyd());
   return {
     kinnitati,
+    taid,
     reg: {
       nimi: r.nimi, email: r.email, telefon: r.telefon, markus: r.markus, varaseim: r.varaseim,
-      olek: r.olek, makstud: !!r.makstud, ootejrk,
+      olek: r.olek, makstud: !!r.makstud,
     },
     etapp: avalik,
     mangud: mangijaMangud(e.avalik, r.nimi),
@@ -228,24 +214,20 @@ async function loobu(ctx, { t }) {
   const { r, e } = await leiaTokeniga(ctx, t);
   if (tegelikOlek(e, ctx.nyyd()) !== "avatud")
     throw new Viga("Registreerimise tähtaeg on möödas. Loobumiseks võta ühendust korraldajaga.");
-  const oli = r.olek;
   r.olek = "loobunud";
   await ctx.repo.salvestaReg(r);
-  if (oli === "osaleja") await edutaOotelt(ctx, e);
   return { teade: "Loobumine on kirjas." };
 }
 
 async function kustutaAndmed(ctx, { t }) {
   const { r, e } = await leiaTokeniga(ctx, t);
   const avatud = tegelikOlek(e, ctx.nyyd()) === "avatud";
-  const oli = r.olek;
   if (avatud) r.olek = "loobunud";
   r.email = null;
   r.telefon = "";
   r.markus = "";
   r.tokenRasi = null;
   await ctx.repo.salvestaReg(r);
-  if (avatud && oli === "osaleja") await edutaOotelt(ctx, e);
   return {
     teade: avatud
       ? "Kontaktandmed on kustutatud ja registreering tühistatud."
@@ -282,7 +264,6 @@ function haldusEtapp(e, regs) {
     ...e,
     loendus: {
       osalejaid: regs.filter((x) => x.olek === "osaleja").length,
-      ootel: regs.filter((x) => x.olek === "ootel").length,
       kinnitamata: regs.filter((x) => x.olek === "kinnitamata").length,
     },
     hoiatused: e.loos && e.ajakava
@@ -422,7 +403,7 @@ async function hMuudaOsaleja(ctx, { regId, makstud, olek }) {
   if (!r) throw new Viga("Osalejat ei leitud.", 404);
   if (typeof makstud === "boolean") r.makstud = makstud;
   if (olek) {
-    if (!["osaleja", "ootel", "loobunud"].includes(olek)) throw new Viga("Tundmatu olek.");
+    if (!["osaleja", "loobunud"].includes(olek)) throw new Viga("Tundmatu olek.");
     r.olek = olek;
   }
   await ctx.repo.salvestaReg(r);
@@ -530,35 +511,42 @@ async function hAvalda(ctx, { id }) {
 
 // ---------- toimingute register ----------
 
+// Õigus: 0 = kõik, 1 = vaataja ja haldur (lugemine), 2 = ainult haldur (muutmine).
 export const TOIMINGUD = {
-  etapid: [etapid, false],
-  etapp: [etapp, false],
-  registreeru: [registreeru, false],
-  minu: [minu, false],
-  loobu: [loobu, false],
-  "kustuta-andmed": [kustutaAndmed, false],
-  "uus-link": [uusLink, false],
-  "h-etapid": [hEtapid, true],
-  "h-etapp": [hEtapp, true],
-  "h-salvesta-etapp": [hSalvestaEtapp, true],
-  "h-kustuta-etapp": [hKustutaEtapp, true],
-  "h-olek": [hOlek, true],
-  "h-osalejad": [hOsalejad, true],
-  "h-lisa-osaleja": [hLisaOsaleja, true],
-  "h-muuda-osaleja": [hMuudaOsaleja, true],
-  "h-eemalda": [hEemalda, true],
-  "h-loosi": [hLoosi, true],
-  "h-tuhista-loos": [hTuhistaLoos, true],
-  "h-vaheta": [hVaheta, true],
-  "h-uus-ajakava": [hUusAjakava, true],
-  "h-nihuta": [hNihuta, true],
-  "h-avalda": [hAvalda, true],
+  etapid: [etapid, 0],
+  etapp: [etapp, 0],
+  registreeru: [registreeru, 0],
+  minu: [minu, 0],
+  loobu: [loobu, 0],
+  "kustuta-andmed": [kustutaAndmed, 0],
+  "uus-link": [uusLink, 0],
+  "h-etapid": [hEtapid, 1],
+  "h-etapp": [hEtapp, 1],
+  "h-osalejad": [hOsalejad, 1],
+  "h-salvesta-etapp": [hSalvestaEtapp, 2],
+  "h-kustuta-etapp": [hKustutaEtapp, 2],
+  "h-olek": [hOlek, 2],
+  "h-lisa-osaleja": [hLisaOsaleja, 2],
+  "h-muuda-osaleja": [hMuudaOsaleja, 2],
+  "h-eemalda": [hEemalda, 2],
+  "h-loosi": [hLoosi, 2],
+  "h-tuhista-loos": [hTuhistaLoos, 2],
+  "h-vaheta": [hVaheta, 2],
+  "h-uus-ajakava": [hUusAjakava, 2],
+  "h-nihuta": [hNihuta, 2],
+  "h-avalda": [hAvalda, 2],
 };
 
-export async function kaivita(ctx, toiming, andmed, onHaldur) {
+const TASE = { vaataja: 1, haldur: 2 };
+
+// roll: "haldur" | "vaataja" | null (true = haldur, demo jaoks)
+export async function kaivita(ctx, toiming, andmed, roll) {
   const t = TOIMINGUD[toiming];
   if (!t) throw new Viga("Tundmatu toiming.", 404);
-  if (t[1] && !onHaldur) throw new Viga("Selleks on vaja korraldaja õigusi.", 401);
+  const tase = roll === true ? 2 : TASE[roll] || 0;
+  if (t[1] > tase)
+    throw tase ? new Viga("Vaatajana saad ainult vaadata. Muutmiseks on vaja halduri õigusi.", 403)
+      : new Viga("Selleks on vaja korraldaja õigusi.", 401);
   return t[0](ctx, andmed || {});
 }
 

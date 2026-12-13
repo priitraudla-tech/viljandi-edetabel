@@ -11,14 +11,16 @@ import {
 const vaade = $("#vaade");
 const olek = { etapid: [], etapp: null, osalejad: [], tab: "osalejad" };
 let info;
+// Vaataja näeb kõike, aga muutmise nupud on peidus (server keelab niikuinii).
+let saabMuuta = true;
+const kuiMuuta = (...x) => (saabMuuta ? x : []);
 
 const toiming = async (nimi, andmed, status) => {
   try {
     return await kutsu(nimi, andmed);
   } catch (err) {
-    if (err.kood === 401) {
-      sessionStorage.removeItem("vus_parool");
-      sisselogimine();
+    if (err.kood === 401 && info?.reziim === "live") {
+      location.reload();
       throw err;
     }
     if (status) teade(status, err.message, "error");
@@ -26,27 +28,6 @@ const toiming = async (nimi, andmed, status) => {
     throw err;
   }
 };
-
-function sisselogimine() {
-  const parool = el("input", { type: "password", required: true, autocomplete: "current-password" });
-  const status = el("p", { class: "admin-status", role: "status" });
-  const f = el("form", { class: "vus-vorm vus-card", style: "max-width:420px" },
-    el("h2", { style: "margin-top:0", text: "Sisene" }),
-    el("label", { class: "admin-field" }, "Korraldaja parool", parool),
-    el("button", { class: "admin-submit", type: "submit", text: "Sisene" }), status);
-  f.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    sessionStorage.setItem("vus_parool", parool.value);
-    try {
-      await kutsu("h-etapid");
-      await nimekiri();
-    } catch (err) {
-      sessionStorage.removeItem("vus_parool");
-      teade(status, err.kood === 401 ? "Vale parool." : err.message, "error");
-    }
-  });
-  asenda(vaade, f);
-}
 
 // ---------- etappide nimekiri ----------
 
@@ -56,7 +37,7 @@ async function nimekiri() {
   olek.etapid = etapid;
   asenda(vaade, 
     el("div", { class: "vus-nupurida" },
-      el("button", { class: "vus-btn", type: "button", text: "Uus etapp", onclick: () => seadeVorm(null) }),
+      kuiMuuta(el("button", { class: "vus-btn", type: "button", text: "Uus etapp", onclick: () => seadeVorm(null) })),
       el("a", { class: "vus-btn ghost", href: `${BAAS}/vus/`, text: "Avalik leht" })),
     etapid.length
       ? el("div", { class: "vus-cards" }, etapid.map((e) =>
@@ -65,7 +46,7 @@ async function nimekiri() {
             e.muudetud && e.avalik ? margis("Avaldamata muudatused", "hoiatus") : null),
           el("h3", { text: e.nimi }),
           el("p", { text: `${kuupaevTekst(e.kuupaev)} · ${e.koht || ""}` }),
-          el("p", { class: "muted", text: `Osalejaid ${e.loendus.osalejaid}${e.max ? ` / ${e.max}` : ""} · ootel ${e.loendus.ootel} · kinnitamata ${e.loendus.kinnitamata}` }))))
+          el("p", { class: "muted", text: `Osalejaid ${e.loendus.osalejaid}${e.max ? ` / ${e.max}` : ""} · kinnitamata ${e.loendus.kinnitamata}` }))))
       : el("p", { class: "muted", text: "Etappe veel pole. Alusta nupust „Uus etapp“." }),
   );
 }
@@ -103,10 +84,12 @@ function kuvaEtapp() {
       },
     });
   const tegevused = [];
-  if (e.olek === "mustand") tegevused.push(nupp("Ava registreerimine", "h-olek", { olek: "avatud" }));
-  if (e.olek === "avatud") tegevused.push(nupp("Sulge registreerimine", "h-olek", { olek: "suletud" }, "ghost", "Sulgeda registreerimine praegu?"));
-  if (e.olek === "suletud" && !e.loos) tegevused.push(nupp("Ava registreerimine uuesti", "h-olek", { olek: "avatud" }, "ghost"));
-  if (e.loos && (e.muudetud || !e.avalik))
+  if (!saabMuuta) {
+    // vaataja: tegevusnupud puuduvad
+  } else if (e.olek === "mustand") tegevused.push(nupp("Ava registreerimine", "h-olek", { olek: "avatud" }));
+  else if (e.olek === "avatud") tegevused.push(nupp("Sulge registreerimine", "h-olek", { olek: "suletud" }, "ghost", "Sulgeda registreerimine praegu?"));
+  else if (e.olek === "suletud" && !e.loos) tegevused.push(nupp("Ava registreerimine uuesti", "h-olek", { olek: "avatud" }, "ghost"));
+  if (saabMuuta && e.loos && (e.muudetud || !e.avalik))
     tegevused.push(nupp(e.avalik ? "Avalda muudatused" : "Avalda loos ja ajakava", "h-avalda", {}, "",
       `Avaldada loos ja ajakava? Kõik osalejad saavad kirja (${e.loendus.osalejaid}).`));
 
@@ -141,26 +124,26 @@ async function osalejadVaade(sisu) {
   const muuda = async (r, andmed) => uuenda(await toiming("h-muuda-osaleja", { regId: r.id, ...andmed }, status));
   const read = olek.osalejad.map((r, i) => {
     const valik = el("select", { "aria-label": `${r.nimi} olek`, onchange: (ev) => muuda(r, { olek: ev.target.value }) },
-      ["osaleja", "ootel", "loobunud", ...(r.olek === "kinnitamata" ? ["kinnitamata"] : [])].map((o) =>
+      ["osaleja", "loobunud", ...(r.olek === "kinnitamata" ? ["kinnitamata"] : [])].map((o) =>
         el("option", { value: o, text: REG_OLEK[o], selected: o === r.olek })));
     return el("tr", { class: r.olek === "loobunud" ? "loobunud" : "" },
       el("td", { class: "num", text: String(i + 1) }),
       el("td", {}, el("b", { text: r.nimi }), r.lisasKorraldaja ? el("span", { class: "muted small", text: " (lisas korraldaja)" }) : null),
-      el("td", {}, r.olek === "kinnitamata" ? margis("Kinnitamata", "hoiatus") : valik),
+      el("td", {}, r.olek === "kinnitamata" ? margis("Kinnitamata", "hoiatus") : saabMuuta ? valik : REG_OLEK[r.olek] || r.olek),
       el("td", {}, el("input", {
-        type: "checkbox", checked: !!r.makstud, "aria-label": `${r.nimi} makstud`,
+        type: "checkbox", checked: !!r.makstud, "aria-label": `${r.nimi} makstud`, disabled: !saabMuuta,
         onchange: (ev) => muuda(r, { makstud: ev.target.checked }),
       })),
       el("td", {}, r.email ? el("a", { href: `mailto:${r.email}`, text: r.email }) : el("span", { class: "muted", text: "—" })),
       el("td", { text: r.telefon || "" }),
       el("td", { text: [r.varaseim ? `alates ${r.varaseim}` : "", r.markus].filter(Boolean).join(" · ") }),
-      el("td", {}, el("button", {
+      el("td", {}, kuiMuuta(el("button", {
         class: "vus-btn ohtlik small", type: "button", text: "Eemalda",
         onclick: async () => {
           if (!confirm(`Eemaldada ${r.nimi} nimekirjast jäädavalt?`)) return;
           uuenda(await toiming("h-eemalda", { regId: r.id }, status));
         },
-      })));
+      }))));
   });
 
   const { nimed } = await edetabel();
@@ -180,7 +163,7 @@ async function osalejadVaade(sisu) {
 
   const aadressid = olek.osalejad.filter((r) => r.olek === "osaleja" && r.email).map((r) => r.email);
   asenda(sisu, 
-    e.loos && !e.avalik ? el("p", { class: "vus-hoiatus", text: "Loos on tehtud. Pärast osalejate muutmist loosi uuesti." }) : null,
+    saabMuuta && e.loos && !e.avalik ? el("p", { class: "vus-hoiatus", text: "Loos on tehtud. Pärast osalejate muutmist loosi uuesti." }) : null,
     el("div", { class: "table-wrap" }, el("table", { class: "vus-tabel" },
       el("thead", {}, el("tr", {}, ["#", "Nimi", "Olek", "Makstud", "E-post", "Telefon", "Märkus", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, read.length ? read : el("tr", {}, el("td", { colspan: "8", class: "muted", text: "Registreerunuid pole." }))))),
@@ -192,7 +175,7 @@ async function osalejadVaade(sisu) {
           catch (err) { prompt("Kopeeri:", aadressid.join(", ")); }
         },
       })),
-    lisa, status);
+    kuiMuuta(lisa), status);
 }
 
 // ---------- loos ----------
@@ -202,8 +185,9 @@ async function loosVaade(sisu) {
   const status = el("p", { class: "admin-status", role: "status" });
   const n = e.loendus.osalejaid;
   const blokk = [];
-  if (e.olek === "avatud" || e.olek === "mustand")
+  if (saabMuuta && (e.olek === "avatud" || e.olek === "mustand"))
     blokk.push(el("p", { class: "vus-hoiatus", text: "Registreerimine on veel avatud. Sulge registreerimine enne loosimist." }));
+  if (!saabMuuta && !e.loos) blokk.push(el("p", { class: "muted", text: "Loos on veel tegemata." }));
 
   const formaat = el("select", {}, e.sobivad.map((id) =>
     el("option", { value: id, text: `${FORMAADID[id].nimi}${id === vaikeFormaat(n) ? " (soovitus)" : ""}`, selected: id === (e.loos?.formaat || vaikeFormaat(n)) })));
@@ -222,7 +206,7 @@ async function loosVaade(sisu) {
       olek.tab = "loos";
     },
   });
-  blokk.push(el("section", { class: "vus-card vus-vorm" },
+  if (saabMuuta) blokk.push(el("section", { class: "vus-card vus-vorm" },
     el("p", { style: "margin:0", text: `Osalejaid ${n}. Asetus tuleb VÜS edetabelist loosimise hetkel; edetabelist puuduvad loositakse viimasteks.` }),
     e.sobivad.length
       ? el("div", { class: "vus-vali" },
@@ -239,7 +223,7 @@ async function loosVaade(sisu) {
     const pohjus = el("input", { placeholder: "nt sama perekond", maxlength: "120" });
     blokk.push(
       el("h2", { text: "Loosi tulemus" }), kuvaLoos(e.loos, { ajakava: e.ajakava, seaded: e.seaded }),
-      el("h3", { style: "margin-top:20px", text: "Vaheta kaks mängijat" }),
+      ...kuiMuuta(el("h3", { style: "margin-top:20px", text: "Vaheta kaks mängijat" }),
       el("div", { class: "vus-vali vus-card" },
         el("label", { class: "admin-field" }, "Mängija", v1),
         el("label", { class: "admin-field" }, "Mängija", v2),
@@ -247,8 +231,8 @@ async function loosVaade(sisu) {
         el("button", {
           class: "vus-btn ghost", type: "button", text: "Vaheta",
           onclick: async () => uuenda(await toiming("h-vaheta", { id: e.id, nimi1: v1.value, nimi2: v2.value, pohjus: pohjus.value }, status)),
-        })),
-      !e.avalik ? el("div", { class: "vus-nupurida" }, el("button", {
+        }))),
+      saabMuuta && !e.avalik ? el("div", { class: "vus-nupurida" }, el("button", {
         class: "vus-btn ohtlik small", type: "button", text: "Tühista loos",
         onclick: async () => {
           if (!confirm("Tühistada loos ja ajakava?")) return;
@@ -288,20 +272,20 @@ function ajakavaVaade(sisu) {
     paneel.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
   asenda(sisu, 
-    el("p", { class: "muted", text: `Algus ${e.seaded.algus}, mänguaeg ${e.seaded.pikkus} min, puhkus ${e.seaded.puhkus} mänguaega, väljakud: ${e.seaded.valjakud.join(", ")}. Muuda neid vahekaardil „Seaded“.` }),
+    el("p", { class: "muted", text: `Algus ${e.seaded.algus}, mänguaeg ${e.seaded.pikkus} min, puhkus ${e.seaded.puhkus} mänguaega, väljakud: ${e.seaded.valjakud.join(", ")}.${saabMuuta ? " Muuda neid vahekaardil „Seaded“." : ""}` }),
     e.hoiatused.length ? el("div", { class: "vus-hoiatus" }, "Kontrolli ajakava:", el("ul", {}, e.hoiatused.map((h) => el("li", { text: h })))) : null,
-    el("div", { class: "vus-nupurida" },
+    kuiMuuta(el("div", { class: "vus-nupurida" },
       el("button", {
         class: "vus-btn ghost", type: "button", text: "Koosta ajakava uuesti",
         onclick: async () => {
           if (!confirm("Koostada ajakava uuesti? Käsitsi nihutused kaovad.")) return;
           uuenda(await toiming("h-uus-ajakava", { id: e.id }, status));
         },
-      })),
+      }))),
     status,
-    el("p", { class: "muted small", text: "Mängu nihutamiseks klõpsa sellel." }),
+    kuiMuuta(el("p", { class: "muted small", text: "Mängu nihutamiseks klõpsa sellel." })),
     paneel,
-    kuvaAjakava(e.loos, e.ajakava, e.seaded, { valik }),
+    kuvaAjakava(e.loos, e.ajakava, e.seaded, saabMuuta ? { valik } : {}),
     loosiLegend());
 }
 
@@ -365,6 +349,10 @@ function seadeVorm(e, kast = vaade) {
       }) : el("button", { class: "vus-btn ghost", type: "button", text: "Loobu", onclick: () => nimekiri() })),
     e ? el("p", { class: "muted small", text: "Kui loos on tehtud, koostatakse ajakava uute seadetega uuesti." }) : null,
     status);
+  if (!saabMuuta) {
+    Object.values(v).forEach((x) => { x.disabled = true; });
+    f.querySelectorAll(".vus-nupurida, .admin-submit").forEach((x) => x.remove());
+  }
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const andmed = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.value]));
@@ -385,10 +373,7 @@ function seadeVorm(e, kast = vaade) {
   info = await demoRiba();
   laadimine(vaade);
   try {
-    if (info.reziim === "live" && info.haldus === "parool" && !sessionStorage.getItem("vus_parool")) {
-      sisselogimine();
-      return;
-    }
+    saabMuuta = info.reziim !== "live" || info.kasutaja?.roll === "haldur";
     const id = new URLSearchParams(location.search).get("e");
     if (id) {
       const { etapid } = await toiming("h-etapid");

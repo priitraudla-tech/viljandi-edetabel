@@ -5,30 +5,25 @@
 // brauseri demona. Seadistus: vus/README.md.
 //
 // Sidumine:  VUS_DB (D1)
-// Muutujad:  VUS_ADMIN_PASSWORD           korraldaja parool (kui Cloudflare Accessi pole)
-//            VUS_ACCESS_TEAM, VUS_ACCESS_AUD  Cloudflare Access (e-posti kood), VUS_ADMINS = lubatud aadressid
+// Muutujad:  VUS_KASUTAJAD                kasutajad ja rollid (vt vus/sessioon.js), saladus
+//            VUS_AVALIK=1                 ava avalikud lehed ja registreerimine kõigile
+//            VUS_ACCESS_TEAM, VUS_ACCESS_AUD  Cloudflare Access (valikuline), VUS_ADMINS / VUS_VAATAJAD
 //            RESEND_API_KEY, VUS_FROM     kirjade saatmine (Resend); VUS_REPLY_TO valikuline
 //            TURNSTILE_SITEKEY, TURNSTILE_SECRET  robotitõrje registreerimisvormil
 //            VUS_TESTREZIIM=1             näita kinnituslinki vastuses ka siis, kui kirjad lähevad välja
 
 import { kaivita, tallinnaAeg } from "../../../vus/teenus.js";
+import { kasutaja, lukus, avalik, leiaParooliga, looKypsis, kustutaKypsis } from "../../../vus/sessioon.js";
 
 const MAX_KEHA = 20000;
+const SISENEMISE_AKEN = 15 * 60e3;
+const SISENEMISE_PIIR = 10;
 
-const vastus = (andmed, status = 200) =>
+const vastus = (andmed, status = 200, lisa = {}) =>
   new Response(JSON.stringify(andmed), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...lisa },
   });
-
-function safeEqual(a, b) {
-  const ea = new TextEncoder().encode(String(a || ""));
-  const eb = new TextEncoder().encode(String(b || ""));
-  if (!ea.length || ea.length !== eb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < ea.length; i++) diff |= ea[i] ^ eb[i];
-  return diff === 0;
-}
 
 // ---------- D1 ----------
 
@@ -37,17 +32,18 @@ const SKEEMA = [
   "CREATE TABLE IF NOT EXISTS registreeringud (id TEXT PRIMARY KEY, etapp_id TEXT NOT NULL, token_rasi TEXT, andmed TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS reg_etapp ON registreeringud (etapp_id)",
   "CREATE INDEX IF NOT EXISTS reg_token ON registreeringud (token_rasi)",
+  "CREATE TABLE IF NOT EXISTS sisenemised (ip TEXT NOT NULL, aeg INTEGER NOT NULL)",
 ];
-let skeemOlemas = false;
+const skeemOlemas = new WeakSet();
 
 export class D1Repo {
   constructor(db) {
     this.db = db;
   }
   async valmis() {
-    if (skeemOlemas) return;
+    if (skeemOlemas.has(this.db)) return;
     await this.db.batch(SKEEMA.map((s) => this.db.prepare(s)));
-    skeemOlemas = true;
+    skeemOlemas.add(this.db);
   }
   async etapid() {
     const { results } = await this.db.prepare("SELECT andmed FROM etapid").all();
@@ -87,41 +83,16 @@ export class D1Repo {
   async kustutaReg(id) {
     await this.db.prepare("DELETE FROM registreeringud WHERE id = ?").bind(id).run();
   }
-}
-
-// ---------- korraldaja tuvastamine ----------
-
-const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-let votmed = { aeg: 0, list: [] };
-
-// Cloudflare Accessi JWT kontroll (Cf-Access-Jwt-Assertion): allkiri, aud ja aegumine.
-async function accessEmail(request, env) {
-  const jwt = request.headers.get("cf-access-jwt-assertion");
-  if (!jwt || !env.VUS_ACCESS_TEAM || !env.VUS_ACCESS_AUD) return null;
-  const [h, p, s] = jwt.split(".");
-  if (!h || !p || !s) return null;
-  const pais = JSON.parse(new TextDecoder().decode(b64url(h)));
-  const sisu = JSON.parse(new TextDecoder().decode(b64url(p)));
-  if (Date.now() - votmed.aeg > 3600e3) {
-    const r = await fetch(`https://${env.VUS_ACCESS_TEAM}/cdn-cgi/access/certs`);
-    votmed = { aeg: Date.now(), list: (await r.json()).keys || [] };
+  // Ebaõnnestunud sisenemised IP kaupa (paroolide äraarvamise pidurdamiseks).
+  async valesidLiiga(ip) {
+    const piir = Date.now() - SISENEMISE_AKEN;
+    await this.db.prepare("DELETE FROM sisenemised WHERE aeg < ?").bind(piir).run();
+    const r = await this.db.prepare("SELECT COUNT(*) AS n FROM sisenemised WHERE ip = ?").bind(ip).first();
+    return (r?.n || 0) >= SISENEMISE_PIIR;
   }
-  const jwk = votmed.list.find((k) => k.kid === pais.kid);
-  if (!jwk) return null;
-  const voti = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  const oige = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", voti, b64url(s), new TextEncoder().encode(`${h}.${p}`));
-  const aud = Array.isArray(sisu.aud) ? sisu.aud : [sisu.aud];
-  if (!oige || !aud.includes(env.VUS_ACCESS_AUD) || sisu.exp * 1000 < Date.now()) return null;
-  return String(sisu.email || "").toLowerCase();
-}
-
-async function onHaldur(request, env) {
-  const email = await accessEmail(request, env).catch(() => null);
-  if (email) {
-    const lubatud = String(env.VUS_ADMINS || "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
-    if (!lubatud.length || lubatud.includes(email)) return true;
+  async margiVale(ip) {
+    await this.db.prepare("INSERT INTO sisenemised (ip, aeg) VALUES (?, ?)").bind(ip, Date.now()).run();
   }
-  return !!env.VUS_ADMIN_PASSWORD && safeEqual(request.headers.get("x-vus-parool"), env.VUS_ADMIN_PASSWORD);
 }
 
 // ---------- kirjad ----------
@@ -159,20 +130,41 @@ async function turnstileKorras(env, token, ip) {
 
 // ---------- päring ----------
 
+async function sisene(request, env, andmed) {
+  const ip = request.headers.get("cf-connecting-ip") || "tundmatu";
+  const repo = env.VUS_DB ? new D1Repo(env.VUS_DB) : null;
+  if (repo) {
+    await repo.valmis();
+    if (await repo.valesidLiiga(ip)) return vastus({ viga: "Liiga palju katseid. Proovi 15 minuti pärast." }, 429);
+  }
+  const k = leiaParooliga(env, andmed.parool);
+  if (!k) {
+    if (repo) await repo.margiVale(ip);
+    await new Promise((r) => setTimeout(r, 400));
+    return vastus({ viga: "Vale parool." }, 401);
+  }
+  return vastus({ ok: true, kasutaja: { nimi: k.nimi, roll: k.roll } }, 200, {
+    "set-cookie": await looKypsis(env, k, request.url),
+  });
+}
+
 export async function onRequest(context) {
   const { request, env, params } = context;
   const toiming = [].concat(params.path || [])[0] || "";
+  const keegi = await kasutaja(request, env).catch(() => null);
 
   if (toiming === "olek") {
     if (!env.VUS_DB) return vastus({ mode: "demo" });
     return vastus({
       mode: "live",
       turnstile: env.TURNSTILE_SITEKEY || null,
-      haldus: env.VUS_ACCESS_TEAM ? "access" : env.VUS_ADMIN_PASSWORD ? "parool" : null,
+      avalik: avalik(env),
+      kasutaja: keegi,
     });
   }
-  if (!env.VUS_DB) return vastus({ viga: "Registreerimise andmebaas pole seadistatud.", mode: "demo" }, 503);
   if (request.method !== "POST") return vastus({ viga: "Kasuta POST-päringut." }, 405);
+  const paritolu = request.headers.get("origin");
+  if (paritolu && paritolu !== new URL(request.url).origin) return vastus({ viga: "Keelatud päritolu." }, 403);
 
   const toores = await request.text();
   if (toores.length > MAX_KEHA) return vastus({ viga: "Päring on liiga suur." }, 413);
@@ -182,6 +174,12 @@ export async function onRequest(context) {
   } catch (e) {
     return vastus({ viga: "Vigane JSON." }, 400);
   }
+
+  if (toiming === "sisene") return sisene(request, env, andmed);
+  if (toiming === "valju") return vastus({ ok: true }, 200, { "set-cookie": kustutaKypsis(request.url) });
+
+  if (!env.VUS_DB) return vastus({ viga: "Registreerimise andmebaas pole seadistatud.", mode: "demo" }, 503);
+  if (lukus(env) && !keegi) return vastus({ viga: "Logi sisse." }, 401);
 
   if (toiming === "registreeru" && !(await turnstileKorras(env, andmed.turnstile, request.headers.get("cf-connecting-ip"))))
     return vastus({ viga: "Robotikontroll ebaõnnestus. Proovi uuesti." }, 400);
@@ -195,10 +193,10 @@ export async function onRequest(context) {
     nyyd: () => tallinnaAeg(),
     testreziim: kirjad.testreziim,
     saada: kirjad.saada,
+    kasutaja: keegi,
   };
   try {
-    const haldur = toiming.startsWith("h-") ? await onHaldur(request, env) : false;
-    return vastus(await kaivita(ctx, toiming, andmed, haldur));
+    return vastus(await kaivita(ctx, toiming, andmed, keegi?.roll || null));
   } catch (e) {
     if (e.kood) return vastus({ viga: e.message }, e.kood);
     console.log("VÜS viga", toiming, e && e.stack);

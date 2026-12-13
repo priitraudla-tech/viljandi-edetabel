@@ -92,11 +92,16 @@ console.log("teenus: registreerimise voog");
   kontroll(avalik0.osalejad.length === 0, "kinnitamata ei ole avalikus nimekirjas");
   for (const t of linkid) await m("minu", { t });
   const minu4 = await m("minu", { t: linkid[3] });
-  kontroll(minu4.reg.olek === "ootel" && minu4.reg.ootejrk === 1, "neljas → ootenimekiri (max 3)");
+  kontroll(minu4.reg.olek === "kinnitamata" && minu4.taid, "neljas ei mahu (max 3), ootenimekirja pole");
+  kontroll((await m("etapp", { id: e.id })).etapp.taid, "avalik etapp näitab: täis");
+  await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Viies Mees", email: "v5@x.ee", noustun: true }), "täis etapile ei saa registreeruda");
   kontroll(!("email" in (await m("etapp", { id: e.id })).etapp) && JSON.stringify(await m("etapp", { id: e.id })).indexOf("@x.ee") === -1, "avalik vastus ei sisalda e-posti");
   await m("loobu", { t: linkid[1] });
-  kontroll((await m("minu", { t: linkid[3] })).reg.olek === "osaleja", "loobumisel tõuseb ootel osaleja");
-  kontroll(postkast.some((k) => k.teema.startsWith("Vabanes")), "vabanenud koha kiri");
+  kontroll((await m("minu", { t: linkid[3] })).reg.olek === "osaleja", "loobumise järel saab vaba koha kinnitada");
+  kontroll(!postkast.some((k) => /Vabanes|Ootenim/.test(k.teema)), "ootenimekirja kirju pole");
+  const v = (t, a) => kaivita(ctx, t, a, "vaataja");
+  kontroll((await v("h-etapid", {})).etapid.length >= 1 && (await v("h-osalejad", { id: e.id })).osalejad.length >= 3, "vaataja näeb etappe ja osalejaid");
+  await eeldaViga(() => v("h-olek", { id: e.id, olek: "suletud" }), "vaataja ei saa muuta");
   const topelt = await m("registreeru", { etappId: e.id, nimi: "Mari Maasikas", email: "P0@x.ee", noustun: true });
   kontroll((await ctx.repo.registreeringud(e.id)).length === 4 && topelt.link, "sama e-post uuesti → uus link, uut kirjet ei teki");
   await eeldaViga(() => m("minu", { t: linkid[0] }), "vana link kehtetu pärast uut");
@@ -137,7 +142,7 @@ function d1(db) {
 console.log("API: Pages Function + SQLite");
 {
   const db = d1(new DatabaseSync(":memory:"));
-  const env = { VUS_DB: db, VUS_ADMIN_PASSWORD: "salajane" };
+  const env = { VUS_DB: db, VUS_KASUTAJAD: "Priit Raudla | haldur | haldur-parool-1\nPriit Pihl | vaataja | vaataja-parool-2" };
   const kutsu = async (toiming, andmed, paised = {}, envX = env) => {
     const req = new Request(`https://vus.test/api/vus/${toiming}`, {
       method: toiming === "olek" ? "GET" : "POST",
@@ -145,32 +150,76 @@ console.log("API: Pages Function + SQLite");
       body: toiming === "olek" ? undefined : JSON.stringify(andmed || {}),
     });
     const r = await onRequest({ request: req, env: envX, params: { path: [toiming] } });
-    return { status: r.status, j: await r.json() };
+    return { status: r.status, j: await r.json(), kypsis: r.headers.get("set-cookie") };
   };
   kontroll((await kutsu("olek", null, {}, {})).j.mode === "demo", "ilma D1-ta: demo");
   const ol = (await kutsu("olek")).j;
-  kontroll(ol.mode === "live" && ol.haldus === "parool", "D1-ga: live, parool");
-  kontroll((await kutsu("h-etapid", {})).status === 401, "paroolita 401");
-  kontroll((await kutsu("h-etapid", {}, { "x-vus-parool": "vale" })).status === 401, "vale parooliga 401");
+  kontroll(ol.mode === "live" && ol.kasutaja === null && ol.avalik === false, "D1-ga: live, keegi pole sees");
+  kontroll((await kutsu("etapid", {})).status === 401, "lukus: sisselogimata 401 ka avalikule toimingule");
+  kontroll((await kutsu("sisene", { parool: "vale-parool" })).status === 401, "vale parool 401");
   kontroll((await kutsu("h-etapid", {}, { "cf-access-authenticated-user-email": "kes@x.ee" })).status === 401, "võltsitud Accessi päis ei anna õigust");
-  const P = { "x-vus-parool": "salajane" };
+  kontroll((await kutsu("sisene", { parool: "haldur-parool-1" }, { origin: "https://kuri.example" })).status === 403, "võõra päritoluga POST keelatud");
+  const sH = await kutsu("sisene", { parool: "haldur-parool-1" });
+  kontroll(sH.status === 200 && /HttpOnly/.test(sH.kypsis) && /Secure/.test(sH.kypsis) && sH.j.kasutaja.roll === "haldur", "haldur siseneb, küpsis HttpOnly+Secure");
+  const P = { cookie: sH.kypsis.split(";")[0] };
+  const sV = await kutsu("sisene", { parool: "vaataja-parool-2" });
+  const V = { cookie: sV.kypsis.split(";")[0] };
+  kontroll((await kutsu("olek", null, V)).j.kasutaja.nimi === "Priit Pihl", "olek näitab sisseloginud vaatajat");
+  const voltsitud = P.cookie.replace(/\.[^.]+$/, ".AAAA");
+  kontroll((await kutsu("h-etapid", {}, { cookie: voltsitud })).status === 401, "võltsitud küpsis 401");
   const loodud = await kutsu("h-salvesta-etapp", { nimi: "API etapp", kuupaev: "2099-02-02", valjakud: ["V1", "V2"] }, P);
-  kontroll(loodud.status === 200 && loodud.j.etapp.id === "2099-02-02", "etapp luuakse");
+  kontroll(loodud.status === 200 && loodud.j.etapp.id === "2099-02-02", "haldur loob etapi");
+  kontroll((await kutsu("h-etapid", {}, V)).status === 200, "vaataja näeb haldust");
+  kontroll((await kutsu("h-olek", { id: "2099-02-02", olek: "avatud" }, V)).status === 403, "vaataja ei saa muuta (403)");
   await kutsu("h-olek", { id: "2099-02-02", olek: "avatud" }, P);
-  const reg = await kutsu("registreeru", { etappId: "2099-02-02", nimi: "Ants Antsu", email: "a@x.ee", noustun: true });
+  const envUus = { ...env, VUS_KASUTAJAD: "Priit Raudla | haldur | uus-parool-123\nPriit Pihl | vaataja | vaataja-parool-2" };
+  kontroll((await kutsu("h-etapid", {}, P, envUus)).status === 401 && (await kutsu("h-etapid", {}, V, envUus)).status === 200,
+    "parooli vahetus logib välja ainult selle inimese");
+  const envH = { ...env, VUS_KASUTAJAD: "Priit Raudla | haldur | haldur-parool-1\nPriit Pihl | haldur | vaataja-parool-2" };
+  kontroll((await kutsu("h-olek", { id: "2099-02-02", olek: "avatud" }, V, envH)).status === 200, "rolli muutus kehtib kohe");
+  for (let i = 0; i < 10; i++) await kutsu("sisene", { parool: "arvan-" + i }, { "cf-connecting-ip": "1.2.3.4" });
+  kontroll((await kutsu("sisene", { parool: "haldur-parool-1" }, { "cf-connecting-ip": "1.2.3.4" })).status === 429, "10 vale katset → 429");
+  const avalikEnv = { ...env, VUS_AVALIK: "1" };
+  kontroll((await kutsu("etapid", {}, {}, avalikEnv)).status === 200 && (await kutsu("h-etapid", {}, {}, avalikEnv)).status === 401,
+    "VUS_AVALIK=1: avalik lahti, haldus suletud");
+  const reg = await kutsu("registreeru", { etappId: "2099-02-02", nimi: "Ants Antsu", email: "a@x.ee", noustun: true }, P);
   kontroll(reg.status === 200 && reg.j.link.startsWith("https://vus.test/vus/minu/?t="), "registreerumine, testrežiimis link");
   const t = reg.j.link.split("t=")[1];
-  const minu = await kutsu("minu", { t });
+  const minu = await kutsu("minu", { t }, P);
   kontroll(minu.j.reg.olek === "osaleja" && minu.j.kinnitati, "kinnitus lingiga");
-  kontroll((await kutsu("minu", { t: "x".repeat(24) })).status === 404, "tundmatu link → 404");
+  kontroll((await kutsu("minu", { t: "x".repeat(24) }, P)).status === 404, "tundmatu link → 404");
   const rida = db.prepare("SELECT token_rasi FROM registreeringud").first;
   kontroll((await rida()).token_rasi === (await rasi(t)), "andmebaasis on ainult lingi räsi");
-  kontroll((await kutsu("registreeru", { etappId: "2099-02-02", nimi: "x", email: "y" })).status === 400, "vigane sisend → 400");
+  kontroll((await kutsu("registreeru", { etappId: "2099-02-02", nimi: "x", email: "y" }, P)).status === 400, "vigane sisend → 400");
   const pikk = await onRequest({
     request: new Request("https://vus.test/api/vus/registreeru", { method: "POST", body: "x".repeat(30000) }),
     env, params: { path: ["registreeru"] },
   });
   kontroll(pikk.status === 413, "liiga suur päring → 413");
+}
+
+console.log("Lukk: /vus/* middleware");
+{
+  const { onRequest: lukk } = await import("../functions/vus/_middleware.js");
+  const { onRequest: api } = await import("../functions/api/vus/[[path]].js");
+  const env = { VUS_DB: d1(new DatabaseSync(":memory:")), VUS_KASUTAJAD: "Priit Pihl | vaataja | vaataja-parool-2" };
+  const next = async () => new Response("<h1>leht</h1>", { headers: { "content-type": "text/html" } });
+  const leht = async (tee, envX = env, paised = {}) => {
+    const r = await lukk({ request: new Request(`https://vus.test${tee}`, { headers: paised }), env: envX, next });
+    return { status: r.status, tekst: await r.text() };
+  };
+  kontroll((await leht("/vus/", {})).tekst === "<h1>leht</h1>", "seadistamata (demo): leht lahti");
+  const kinni = await leht("/vus/haldus/");
+  kontroll(kinni.status === 401 && kinni.tekst.includes("Sisene"), "lukus: sisselogimise vorm");
+  kontroll((await leht("/vus/", { VUS_DB: env.VUS_DB })).status === 503, "D1 olemas, kasutajaid pole: 503 seadistamata");
+  const s = await api({
+    request: new Request("https://vus.test/api/vus/sisene", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parool: "vaataja-parool-2" }) }),
+    env, params: { path: ["sisene"] },
+  });
+  const cookie = s.headers.get("set-cookie").split(";")[0];
+  kontroll((await leht("/vus/minu/", env, { cookie })).tekst === "<h1>leht</h1>", "sisseloginul leht avaneb");
+  const av = { ...env, VUS_AVALIK: "1" };
+  kontroll((await leht("/vus/", av)).status === 200 && (await leht("/vus/haldus/", av)).status === 401, "avalikuks tehtuna: haldus jääb lukku");
 }
 
 console.log(`\n${ok} OK, ${vigu} viga`);

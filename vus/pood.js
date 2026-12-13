@@ -35,8 +35,6 @@ export async function kutsu(toiming, andmed = {}) {
 
 async function kutsuServerit(toiming, andmed) {
   const headers = { "content-type": "application/json" };
-  const parool = sessionStorage.getItem("vus_parool");
-  if (parool && toiming.startsWith("h-")) headers["x-vus-parool"] = parool;
   const r = await fetch(`${BAAS}/api/vus/${toiming}`, { method: "POST", headers, body: JSON.stringify(andmed) });
   const j = await r.json().catch(() => ({ viga: "Server ei vastanud. Proovi hetke pärast uuesti." }));
   if (!r.ok) {

@@ -25,13 +25,13 @@ async function kuva() {
   const v = await kutsu("minu", { t });
   const { reg: r, etapp: e, mangud } = v;
   const status = el("p", { class: "admin-status", role: "status" });
-  const liik = r.olek === "osaleja" ? "ok" : r.olek === "ootel" ? "hoiatus" : r.olek === "loobunud" ? "halb" : "";
+  const liik = r.olek === "osaleja" ? "ok" : r.olek === "loobunud" ? "halb" : "";
 
   const olekuKaart = el("section", { class: "vus-card" },
     el("h2", { style: "margin-top:0", text: `Tere, ${r.nimi}!` }),
     v.kinnitati ? el("p", { class: "admin-status is-ok", text: "Registreering on kinnitatud." }) : null,
+    v.taid ? el("p", { class: "vus-hoiatus", text: "Kohad said enne kinnitamist täis või registreerimine on suletud. Kui koht vabaneb, ava see link uuesti." }) : null,
     el("p", {}, margis(REG_OLEK[r.olek] || r.olek, liik),
-      r.ootejrk ? el("span", { class: "muted", text: ` järjekorras ${r.ootejrk}.` }) : null,
       r.makstud ? margis("Makstud", "ok") : null),
     el("dl", { class: "vus-info" },
       el("dt", { text: "E-post" }), el("dd", { text: r.email || "kustutatud" }),
@@ -43,7 +43,7 @@ async function kuva() {
       v.saabLoobuda ? el("button", {
         class: "vus-btn ghost", type: "button", text: "Loobun osalemisest",
         onclick: async () => {
-          if (!confirm("Kindel, et loobud? Sinu koht läheb ootenimekirjas järgmisele.")) return;
+          if (!confirm("Kindel, et loobud? Sinu koht vabaneb teistele.")) return;
           try { await kutsu("loobu", { t }); await kuva(); } catch (err) { teade(status, err.message, "error"); }
         },
       }) : null,

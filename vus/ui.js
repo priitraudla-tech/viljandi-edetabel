@@ -35,7 +35,6 @@ export const OLEK = {
 export const REG_OLEK = {
   kinnitamata: "Kinnitamata",
   osaleja: "Osaleja",
-  ootel: "Ootenimekirjas",
   loobunud: "Loobunud",
 };
 
@@ -48,10 +47,30 @@ export function teade(kast, tekst, liik = "") {
   kast.textContent = tekst;
 }
 
+// Sisseloginud kasutaja riba (päris süsteemis)
+function kasutajaRiba(k) {
+  const riba = el("div", { class: "vus-demo vus-kasutaja", role: "note" },
+    el("p", {},
+      el("b", { text: k.nimi }),
+      ` · ${k.roll === "haldur" ? "haldur" : "vaataja (saad vaadata, muuta ei saa)"}`),
+    el("div", { class: "vus-demo-nupud" },
+      el("button", {
+        class: "vus-btn ghost small", type: "button", text: "Logi välja",
+        onclick: async () => {
+          await fetch(`${BAAS}/api/vus/valju`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+          location.reload();
+        },
+      })));
+  $(".topbar").after(riba);
+}
+
 // Demo-riba ja demo-postkast
 export async function demoRiba() {
   const r = await reziim();
-  if (r.reziim !== "demo") return r;
+  if (r.reziim !== "demo") {
+    if (r.kasutaja) kasutajaRiba(r.kasutaja);
+    return r;
+  }
   const dlg = el("dialog", { class: "vus-dialog", "aria-labelledby": "pk-pealkiri" });
   const sisu = el("div", { class: "vus-postkast" });
   dlg.append(
@@ -244,7 +263,7 @@ export function etapiInfo(e) {
     rida("Algus", e.avalik?.seaded?.algus || e.seaded?.algus),
     rida("Osavõtutasu", e.tasu),
     rida("Registreerimise tähtaeg", tahtaegTekst(e.tahtaeg)),
-    rida("Osalejaid", e.osalejad ? `${e.osalejad.length}${e.max ? ` / ${e.max}` : ""}${e.ootel ? ` + ${e.ootel} ootel` : ""}` : null));
+    rida("Osalejaid", e.osalejad ? `${e.osalejad.length}${e.max ? ` / ${e.max}` : ""}` : null));
 }
 
 export function laadimine(kast) {

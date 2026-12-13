@@ -17,7 +17,7 @@ async function nimekiri() {
       el("div", {}, margis(OLEK[e.olek] || e.olek, e.olek === "avatud" ? "ok" : "")),
       el("h3", { text: e.nimi }),
       el("p", { text: `${kuupaevTekst(e.kuupaev)} · ${e.koht}` }),
-      el("p", { class: "muted", text: `Osalejaid ${e.osalejad.length}${e.max ? ` / ${e.max}` : ""}${e.ootel ? `, ootel ${e.ootel}` : ""}` }))));
+      el("p", { class: "muted", text: `Osalejaid ${e.osalejad.length}${e.max ? ` / ${e.max}` : ""}${e.taid ? " · täis" : ""}` }))));
   asenda(vaade, 
     el("h2", { text: "Tulevased etapid" }),
     tulevad.length ? kaardid(tulevad) : el("p", { class: "muted", text: "Praegu pole ühtegi etappi avatud. Vaata hiljem uuesti." }),
@@ -112,14 +112,15 @@ async function etapp(id) {
     e.osalejad.length
       ? el("ol", { class: "vus-nimekiri" }, e.osalejad.map((n) => el("li", { text: n })))
       : el("p", { class: "muted", text: "Veel pole kedagi." }),
-    e.ootel ? el("p", { class: "muted small", text: `Ootenimekirjas: ${e.ootel}` }) : null,
   );
   const parem = el("div", {});
-  if (e.olek === "avatud") {
-    const taisJuba = e.max && e.osalejad.length >= e.max;
+  if (e.olek === "avatud" && e.taid) {
+    parem.append(el("section", { class: "vus-card" },
+      el("h3", { text: "Kohad on täis" }),
+      el("p", { class: "muted", text: "Kui keegi loobub, avaneb vorm siin uuesti." })));
+  } else if (e.olek === "avatud") {
     parem.append(el("section", { class: "vus-card" },
       el("h3", { text: "Registreeru" }),
-      taisJuba ? el("p", { class: "vus-hoiatus", text: "Etapp on täis. Registreerudes jääd ootenimekirja ja saad kirja, kui koht vabaneb." }) : null,
       vorm(e, et.nimed)));
   } else {
     parem.append(el("section", { class: "vus-card" },

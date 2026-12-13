@@ -2,21 +2,45 @@
 
 Mängija registreerub etapile ilma kontota (nimi ja e-post), kinnitab e-posti lingiga ja näeb samalt
 isiklikult lingilt oma olekut, loosi ja mänguaegu. Korraldaja loob etapi, haldab osalejaid, loosib
-edetabeli järgi, koostab ajakava ja avaldab selle. Tulemuste sisestus jääb esialgu nagu praegu.
+edetabeli järgi, koostab ajakava ja avaldab selle. Ootenimekirja pole: kui kohad on täis, uusi
+registreeringuid ei võeta (loobumise järel avaneb koht uuesti).
 
 | Leht | Aadress | Kellele |
 |---|---|---|
 | Etapid ja registreerumine | `/vus/` (etapp: `/vus/?e=<id>`) | kõik |
 | Minu registreering | `/vus/minu/?t=<isiklik võti>` | mängija, link tuleb e-postiga |
-| Korraldaja töölaud | `/vus/haldus/` | korraldaja |
+| Korraldaja töölaud | `/vus/haldus/` | haldur muudab, vaataja vaatab |
+
+## Lukk ja rollid
+
+Päris režiimis on **kogu `/vus/` parooli taga**, kuni `VUS_AVALIK=1` (testifaas). Lukk kaitseb ka
+staatilisi faile (`functions/vus/_middleware.js`) ja kõiki API toiminguid.
+
+| Roll | Õigus |
+|---|---|
+| `haldur` | kõik: etapid, osalejad, loos, ajakava, avaldamine |
+| `vaataja` | näeb kõike, sh osalejate kontakte; muuta ei saa (nupud peidus, server vastab 403) |
+
+Kasutajad on saladuses `VUS_KASUTAJAD`, üks inimene rea kohta (parool vähemalt 8 märki, igaühel erinev):
+
+```
+Priit Raudla | haldur | pikk-juhuslik-parool-1
+Priit Pihl | vaataja | pikk-juhuslik-parool-2
+```
+
+Sisselogimine kehtib 30 päeva (HttpOnly küpsis, allkirjastatud selle inimese parooliga). Parooli
+vahetus logib välja ainult selle inimese. Rolli muutus (näiteks Pihl → `haldur`) kehtib kohe.
+10 vale katset 15 minuti jooksul samalt IP-lt → 15 min paus.
+
+Kui registreerimine avatakse kõigile, pane `VUS_AVALIK=1`: avalikud lehed lähevad lahti, haldus jääb
+parooli taha.
 
 ## Kaks režiimi
 
 - **Demo** (vaikimisi, kuni andmebaas puudub): kõik töötab brauseris, andmed on ainult selles brauseris
-  (localStorage), kirjad lähevad lehe ülaosas olevasse demo-postkasti. Korraldaja töölaud on parooliga
-  kaitsmata. Sobib näitamiseks. Demo sundimiseks lisa aadressile `?demo=1`.
+  (localStorage), kirjad lähevad lehe ülaosas olevasse demo-postkasti. Lukku pole. Sobib näitamiseks. Demo sundimiseks lisa aadressile `?demo=1`.
 - **Päris** (kui Cloudflare Pagesil on D1 sidumine `VUS_DB`): andmed on D1 andmebaasis, kirjad lähevad
-  Resendi kaudu, korraldaja logib sisse parooli või Cloudflare Accessiga.
+  Resendi kaudu, sisse logitakse parooliga (vt „Lukk ja rollid“).
 
 Leht küsib `/api/vus/olek` ja valib režiimi ise.
 
@@ -27,9 +51,11 @@ Leht küsib `/api/vus/olek` ja valib režiimi ise.
 | `core.js` | asetus, formaadid, loos, ajakava, kontroll, kalendrifail (ühine brauserile ja serverile) |
 | `teenus.js` | toimingud: registreerimine, kinnitus, loobumine, korraldaja toimingud, kirjade tekstid |
 | `pood.js` | režiimi valik, demo andmed ja demo-postkast |
+| `sessioon.js` | serveri pool: kasutajad, rollid, sisselogimise küpsis, sisselogimise leht |
 | `ui.js`, `avalik.js`, `minu.js`, `haldus.js` | lehed |
 | `vus.css` | lisastiil (põhistiil `../style.css`) |
-| `../functions/api/vus/[[path]].js` | Cloudflare Pages Function: D1, Resend, Turnstile, korraldaja tuvastamine |
+| `../functions/api/vus/[[path]].js` | Cloudflare Pages Function: D1, Resend, Turnstile, sisselogimine, õigused |
+| `../functions/vus/_middleware.js` | lukk `/vus/*` lehtedele |
 | `../scripts/test_vus.mjs` | testid: `node scripts/test_vus.mjs` (API test kasutab Node'i SQLite'i) |
 
 Isikuandmed: e-post, telefon ja märkus on ainult D1-s, mitte avalikus GitHubi hoidlas. Isikliku lingi
@@ -41,7 +67,8 @@ võtmest hoitakse ainult SHA-256 räsi. Kontaktandmed kustuvad 60 päeva pärast
    Tabelid luuakse esimesel päringul ise.
 2. **Sidumine.** Workers & Pages → `viljandi-edetabel` → Settings → Bindings → Add → D1 database:
    muutuja nimi `VUS_DB`, andmebaas `vus`. Tee seda nii Production kui Preview keskkonnale.
-3. **Korraldaja parool.** Settings → Variables and Secrets → `VUS_ADMIN_PASSWORD` (Secret).
+3. **Kasutajad.** Settings → Variables and Secrets → Add → tüüp **Secret**, nimi `VUS_KASUTAJAD`,
+   väärtus nagu ülal („Lukk ja rollid“). Samuti nii Production kui Preview keskkonnale.
 4. **Uus deploy** (või push), et sidumine jõustuks. Nüüd töötab päris režiim; kirju veel ei saadeta,
    kinnituslink näidatakse pärast registreerumist ekraanil (testrežiim).
 
@@ -53,13 +80,14 @@ Valikulised sammud:
    Kui ka pärast seda on vaja linki ekraanil näha, pane `VUS_TESTREZIIM=1`.
 6. **Robotitõrje (Turnstile).** Turnstile → Add widget, hostiks `viljandi-edetabel.pages.dev`.
    Muutujad `TURNSTILE_SITEKEY` ja `TURNSTILE_SECRET` (Secret).
-7. **Sisselogimine e-posti koodiga (Cloudflare Access)** parooli asemel. Zero Trust → Access →
-   Applications → Self-hosted: rakendus teedele `/vus/haldus*` ja `/api/vus/h-*`, poliitika
-   „Emails“ korraldajate aadressidega. Muutujad `VUS_ACCESS_TEAM` (näiteks `nimi.cloudflareaccess.com`),
-   `VUS_ACCESS_AUD` (rakenduse Application Audience tag) ja `VUS_ADMINS` (lubatud aadressid komaga).
+7. **Sisselogimine e-posti koodiga (Cloudflare Access)** paroolide kõrvale. Zero Trust → Access →
+   Applications → Self-hosted: rakendus teedele `/vus*` ja `/api/vus*`, poliitika „Emails“.
+   Muutujad `VUS_ACCESS_TEAM` (näiteks `nimi.cloudflareaccess.com`), `VUS_ACCESS_AUD` (rakenduse
+   Application Audience tag), `VUS_ADMINS` (halduri aadressid) ja `VUS_VAATAJAD` (vaatajate aadressid).
    Server kontrollib Accessi allkirja, nii et võltsitud päis õigust ei anna.
 
-Kohalik proov päris režiimis: `npx wrangler pages dev . --d1 VUS_DB --binding VUS_ADMIN_PASSWORD=test`.
+Kohalik proov päris režiimis: pane `VUS_KASUTAJAD` faili `.dev.vars` (ei lähe gitti) ja
+käivita `npx wrangler pages dev . --d1 VUS_DB`.
 
 ## Formaadid
 
