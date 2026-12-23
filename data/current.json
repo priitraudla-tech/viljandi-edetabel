@@ -1,6 +1,6 @@
 {
   "title": "Viljandi üksikmängu edetabel (21.11.2026 seisuga)",
-  "fetched_at": "2026-12-13T05:48:11+00:00",
+  "fetched_at": "2026-12-19T21:58:26+00:00",
   "stages": [
     {
       "label": "1. etapp 24.01.2026",
@@ -883,6 +883,6 @@
     "11. etapp 21.11.2026": 8,
     "Masters 26.12.2026": null
   },
-  "snapshot_date": "2026-12-13",
+  "snapshot_date": "2026-12-19",
   "compared_to": "2026-10-24"
 }
