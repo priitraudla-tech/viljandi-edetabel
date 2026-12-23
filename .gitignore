@@ -7,3 +7,6 @@ __pycache__/
 # Cloudflare Workeri kohalik olek (wrangler dev / dry-run)
 worker/.wrangler/
 .wrangler/
+
+# Kohalikud saladused (wrangler pages dev)
+.dev.vars

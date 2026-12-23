@@ -16,3 +16,7 @@
 /fellin/*
   X-Robots-Tag: noindex, nofollow
   Cache-Control: public, max-age=60
+
+# VÜS registreerimine: testifaasis parooli taga, mitte Google'isse.
+/vus/*
+  X-Robots-Tag: noindex, nofollow
