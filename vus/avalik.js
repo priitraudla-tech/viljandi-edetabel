@@ -79,9 +79,9 @@ function vorm(e, nimed) {
       if (turnstile) andmed.turnstile = f.querySelector("[name=cf-turnstile-response]")?.value || "";
       const v = await kutsu("registreeru", andmed);
       f.replaceWith(el("div", { class: "vus-card" },
-        el("h3", { text: v.kiri || v.link ? "Peaaegu valmis" : "Kiri ei läinud teele" }),
+        el("h3", { text: v.kasitsi ? "Andmed on kirjas" : v.kiri || v.link ? "Peaaegu valmis" : "Kiri ei läinud teele" }),
         el("p", { text: v.teade }),
-        v.link ? el("p", { class: "muted small" }, "Testrežiim: kiri läks demo-postkasti. ",
+        v.link ? el("p", { class: "muted small" }, v.kasitsi ? "Näed linki siin, sest oled korraldajana sisse logitud. " : "Testrežiim: kiri läks demo-postkasti. ",
           el("a", { class: "vus-btn small", href: v.link, text: "Ava kinnituslink" })) : null));
     } catch (err) {
       teade(status, err.message, "error");
@@ -98,10 +98,10 @@ function kadunudLink(e) {
   const email = el("input", { type: "email", required: true, autocomplete: "email" });
   const f = el("form", { class: "vus-vorm" },
     el("p", { class: "muted small", text: avatud
-      ? "Kui oled korraldaja mängijate nimekirjas või juba registreerunud, piisab e-postist. Saadame sulle lingi, kus vastad ühe nupuga. Parooli pole."
-      : "Saadame sulle uue lingi loosi ja oma mänguaegadega." }),
+      ? "Kui oled korraldaja mängijate nimekirjas või juba registreerunud, piisab e-postist. Saad lingi, kus vastad ühe nupuga. Parooli pole."
+      : "Saad uue lingi loosi ja oma mänguaegadega." }),
     el("label", { class: "admin-field" }, "E-post", email),
-    el("button", { class: `vus-btn${avatud ? "" : " ghost"}`, type: "submit", text: "Saada mulle link" }), status);
+    el("button", { class: `vus-btn${avatud ? "" : " ghost"}`, type: "submit", text: "Küsi link" }), status);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {

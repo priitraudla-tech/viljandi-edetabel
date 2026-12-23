@@ -139,6 +139,13 @@ async function lisaLink(ctx, r) {
 // Saadab kirjad ja jätab iga registreeringu juurde meelde, kas kiri läks teele.
 async function saadaRegidele(ctx, paarid) {
   if (!paarid.length) return { ok: 0, vead: [] };
+  if (ctx.kasitsi) {
+    // Saatmisteenust pole: kiri jääb ootele, korraldaja saadab selle oma postkastist (h-kiri).
+    const aeg = new Date().toISOString();
+    for (const { r, liik } of paarid) r.kiri = { aeg, ok: false, ootel: liik };
+    await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
+    return { ok: 0, vead: [] };
+  }
   const kirjad = paarid.map((p) => p.kiri);
   let v = [];
   if (ctx.saadaKoik) v = await ctx.saadaKoik(kirjad);
@@ -147,6 +154,13 @@ async function saadaRegidele(ctx, paarid) {
   paarid.forEach(({ r }, i) => { r.kiri = { aeg, ok: !v[i]?.viga, ...(v[i]?.viga ? { viga: tekst(v[i].viga, 200) } : {}) }; });
   await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
   return { ok: paarid.filter(({ r }) => r.kiri.ok).length, vead: paarid.filter(({ r }) => !r.kiri.ok).map(({ r }) => r) };
+}
+
+// Mis kiri ootab korraldaja saatmist (null = ei oota). Kutse aegub, kui mängija on juba vastanud.
+function ootelKiri(r) {
+  if (!r.email || !r.kiri || r.kiri.ok || r.olek === "loobunud") return null;
+  const liik = r.kiri.ootel || (r.olek === "kutsutud" ? "kutse" : "link");
+  return ["kutse", "meelde"].includes(liik) && r.olek !== "kutsutud" ? null : liik;
 }
 
 function allkiri(e) {
@@ -205,9 +219,14 @@ async function registreeru(ctx, a) {
     Object.assign(r, { olek: "kinnitamata", nimi, telefon, markus, varaseim, aeg: new Date().toISOString() });
   if (mangija) r.mangijaId = mangija.id;
   if (a.kutsed) r.soovibKutseid = true;
-  const link = await lisaLink(ctx, r);
+  // Käsitsi saatmisel tekib link alles kirja koostades: võõras ei saa korduva vormiga kehtivaid linke välja tõrjuda.
+  const link = ctx.kasitsi && !ctx.testreziim ? null : await lisaLink(ctx, r);
   await ctx.repo.salvestaReg(r);
-  const { ok } = await saadaRegidele(ctx, [{ r, kiri: linkKiri(e, r, link) }]);
+  const { ok } = await saadaRegidele(ctx, [{ r, liik: "link", kiri: linkKiri(e, r, link) }]);
+  if (ctx.kasitsi) return {
+    teade: "Korraldaja saadab sulle e-postiga lingi. Registreering kehtib pärast seda, kui oled lingi avanud või korraldaja on su kinnitanud.",
+    kiri: false, kasitsi: true, ...(link ? { link } : {}),
+  };
   return {
     teade: ok || ctx.testreziim
       ? "Saatsime sulle kirja. Registreering kehtib pärast seda, kui avad kirjas oleva lingi. Kui kirja pole, vaata rämpsposti."
@@ -234,6 +253,12 @@ function linkKiri(e, r, link) {
     tekst: `Tere, ${r.nimi}!\n\nSinu isiklik leht (${r.olek === "osaleja" ? "oled kirjas" : "siin saad vastata, kas tuled"}):\n${link}\n\nParooli pole vaja. Link on ainult sinu oma, ära jaga seda edasi.${allkiri(e)}`,
   };
 }
+
+const lisatudKiri = (e, r, link) => ({
+  kellele: r.email, link,
+  teema: `Oled kirjas: ${e.nimi}`,
+  tekst: `Tere, ${r.nimi}!\n\nKorraldaja lisas sind osalejate nimekirja.\nIsiklik leht (loos, mänguajad, loobumine):\n${link}${allkiri(e)}`,
+});
 
 const oledKirjasKiri = (e, r, link) => ({
   kellele: r.email, ...(link ? { link } : {}),
@@ -280,7 +305,11 @@ async function minu(ctx, { t }) {
     } else {
       await joustu(ctx, r, koik);
       kinnitati = r.olek === "osaleja";
-      if (kinnitati) await saadaRegidele(ctx, [{ r, kiri: oledKirjasKiri(e, r) }]);
+      if (kinnitati && ctx.kasitsi) {
+        // Kinnitust näeb mängija samal lehel, eraldi kirja pole vaja.
+        delete r.kiri;
+        await ctx.repo.salvestaReg(r);
+      } else if (kinnitati) await saadaRegidele(ctx, [{ r, liik: "kirjas", kiri: oledKirjasKiri(e, r) }]);
     }
   }
   const regs = jarjestatud(await ctx.repo.registreeringud(e.id));
@@ -366,7 +395,9 @@ const hiljuti = (r, ms) => !!r.kiri?.ok && Date.now() - Date.parse(r.kiri.aeg) <
 
 // Ainult e-postiga: olemasolev registreering või, kui aadress on mängijate nimekirjas, uus kutse.
 async function uusLink(ctx, { etappId, email }) {
-  const teade = "Kui see aadress on meil kirjas, on link teel. Kui kirja pole, vaata rämpsposti.";
+  const teade = ctx.kasitsi
+    ? "Kui see aadress on meil kirjas, saadab korraldaja sulle uue lingi."
+    : "Kui see aadress on meil kirjas, on link teel. Kui kirja pole, vaata rämpsposti.";
   const e = await ctx.repo.etapp(etappId);
   const aadress = tekst(email, 120).toLowerCase();
   if (!e || e.olek === "mustand" || !EPOST.test(aadress)) return { teade };
@@ -379,9 +410,9 @@ async function uusLink(ctx, { etappId, email }) {
   }
   const paarid = [];
   for (const r of read.slice(0, 5)) {
-    if (hiljuti(r, LINGI_PAUS) && !ctx.testreziim) continue;
-    const link = await lisaLink(ctx, r);
-    paarid.push({ r, kiri: linkKiri(e, r, link) });
+    if ((hiljuti(r, LINGI_PAUS) || (ctx.kasitsi && ootelKiri(r))) && !ctx.testreziim) continue;
+    const link = ctx.kasitsi && !ctx.testreziim ? null : await lisaLink(ctx, r);
+    paarid.push({ r, liik: "link", kiri: linkKiri(e, r, link) });
   }
   if (paarid.length) {
     await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
@@ -562,7 +593,8 @@ async function hOsalejad(ctx, { id }) {
   const koik = await ctx.repo.registreeringud(e.id);
   const nimekiri = await ctx.repo.mangijad();
   return {
-    osalejad: jarjestatud(koik).map(({ tokenRasi, vanadRasid, ...r }) => r),
+    osalejad: jarjestatud(koik).map(({ tokenRasi, vanadRasid, ...r }) => (ctx.kasitsi ? { ...r, ootel: ootelKiri(r) } : r)),
+    kasitsi: !!ctx.kasitsi,
     kutsed: {
       nimekirjas: nimekiri.filter((m) => m.email && m.kutsed).length,
       uusi: kutsumata(nimekiri, koik).length,
@@ -593,12 +625,7 @@ async function hLisaOsaleja(ctx, { id, nimi, email, telefon }) {
   logi(ctx, e, `Lisas osaleja: ${r.nimi}`);
   await ctx.repo.salvestaEtapp(e);
   if (aadress) {
-    await saadaRegidele(ctx, [{ r, kiri: {
-      kellele: aadress,
-      teema: `Oled kirjas: ${e.nimi}`,
-      tekst: `Tere, ${r.nimi}!\n\nKorraldaja lisas sind osalejate nimekirja.\nIsiklik leht (loos, mänguajad, loobumine):\n${link}${allkiri(e)}`,
-      link,
-    } }]);
+    await saadaRegidele(ctx, [{ r, liik: "lisatud", kiri: lisatudKiri(e, r, link) }]);
   }
   return hOsalejad(ctx, { id });
 }
@@ -667,7 +694,7 @@ async function hMuudaOsaleja(ctx, { regId, makstud, olek, nimi, email, telefon, 
     muutused.forEach((x) => logi(ctx, e, x));
     await ctx.repo.salvestaEtapp(e);
   }
-  if (teata) await saadaRegidele(ctx, [{ r, kiri: oledKirjasKiri(e, r, link) }]);
+  if (teata) await saadaRegidele(ctx, [{ r, liik: "kirjas", kiri: oledKirjasKiri(e, r, link) }]);
   return { ...(await hOsalejad(ctx, { id: e.id })), ...(await hEtapp(ctx, { id: e.id })) };
 }
 
@@ -731,7 +758,7 @@ async function hKustutaMangija(ctx, { id }) {
 
 const kutsumata = (nimekiri, regs) => nimekiri.filter((m) =>
   m.email && m.kutsed && !regs.some((r) => r.mangijaId === m.id || samaNimi(r, m)));
-const vastamata = (nimekiri, regs) => regs.filter((r) => r.olek === "kutsutud" && r.email &&
+const vastamata = (nimekiri, regs) => regs.filter((r) => r.olek === "kutsutud" && r.email && !r.kiri?.ootel &&
   nimekiri.some((m) => m.id === r.mangijaId && m.kutsed));
 
 function kutseKiri(ctx, e, r, m, link, meelde) {
@@ -766,12 +793,21 @@ async function hKutsu(ctx, { id, kellele }) {
   for (const r of koik.slice(0, KORRAGA)) {
     const m = nimekiri.find((x) => x.id === r.mangijaId);
     if (m.email && m.email !== r.email) uusAadress(r, m.email);
-    const link = await lisaLink(ctx, r);
-    paarid.push({ r, kiri: kutseKiri(ctx, e, r, m, link, meelde) });
+    const link = ctx.kasitsi ? null : await lisaLink(ctx, r);
+    paarid.push({ r, liik: meelde ? "meelde" : "kutse", kiri: kutseKiri(ctx, e, r, m, link, meelde) });
   }
   // Enne salvestus, siis kirjad: link peab töötama hetkel, kui kiri kohale jõuab.
   await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
   const { ok, vead } = await saadaRegidele(ctx, paarid);
+  if (ctx.kasitsi) {
+    logi(ctx, e, `${meelde ? "Koostas meeldetuletused" : "Koostas kutsed"}: ${paarid.length}`);
+    await ctx.repo.salvestaEtapp(e);
+    return {
+      ...(await hOsalejad(ctx, { id })), ...(await hEtapp(ctx, { id })),
+      teade: `Kirju on valmis: ${paarid.length}. Vajuta „Saada kirjad“ ja saada need oma postkastist.`,
+      saadetud: 0, ebaonnestus: 0,
+    };
+  }
   logi(ctx, e, `${meelde ? "Tuletas meelde" : "Saatis kutsed"}: ${ok}${vead.length ? `, ebaõnnestus ${vead.length}` : ""}`);
   await ctx.repo.salvestaEtapp(e);
   return {
@@ -795,10 +831,80 @@ async function hLink(ctx, { regId }) {
   return { link };
 }
 
+const ajakavaTeema = (e, esimest) => `${esimest ? "Loos ja ajakava" : "Ajakava muutus"}: ${e.nimi}`;
+
+function ajakavaKiri(e, r, esimest, link) {
+  const read = mangijaMangud(e.avalik, r.nimi)
+    .map((m) => `  ${m.kell} · ${m.valjak} · ${m.nimi}: vastane ${m.vastane}`)
+    .join("\n");
+  const grupp = (e.avalik.loos.grupid || []).find((g) => g.mangijad.includes(r.nimi));
+  return {
+    kellele: r.email, ...(link ? { link } : {}),
+    teema: ajakavaTeema(e, esimest),
+    tekst:
+      `Tere, ${r.nimi}!\n\n${esimest ? "Loos ja ajakava on valmis." : "Ajakavas on muudatusi, allpool on sinu kehtivad ajad."}\n` +
+      (grupp ? `Oled grupis ${grupp.id}: ${grupp.mangijad.join(", ")}.\n` : "") +
+      `\nSinu mängud:\n${read || "  ajad selguvad tabeli edenedes"}\n\n` +
+      (link ? `Loos, ajakava ja kalendrifail on sinu isiklikul lehel:\n${link}`
+        : "Loos, ajakava ja kalendrifail on sinu isiklikul lehel (link registreerimise kirjas).") + allkiri(e),
+  };
+}
+
+// Kiri korraldaja oma postkastist saatmiseks. Link tehakse siin, sest serveris on alles ainult selle räsi.
+async function hKiri(ctx, { regId }) {
+  const r = await ctx.repo.registreering(regId);
+  if (!r) throw new Viga("Osalejat ei leitud.", 404);
+  if (!r.email) throw new Viga(`${r.nimi}: e-posti pole. Lisa aadress või kopeeri link.`);
+  const e = await laeEtapp(ctx, r.etappId);
+  const liik = ootelKiri(r) || (r.olek === "kutsutud" ? "kutse" : "link");
+  const kutse = ["kutse", "meelde"].includes(liik);
+  const m = kutse ? (await ctx.repo.mangijad()).find((x) => x.id === r.mangijaId) : null;
+  if (m && !m.kutsed) throw new Viga(`${r.nimi} ei soovi kutseid.`);
+  const link = await lisaLink(ctx, r);
+  await ctx.repo.salvestaReg(r);
+  const kiri = kutse ? kutseKiri(ctx, e, r, m, link, liik === "meelde")
+    : liik === "lisatud" ? lisatudKiri(e, r, link)
+      : liik === "kirjas" ? oledKirjasKiri(e, r, link)
+        : ["ajakava", "muutus"].includes(liik) && e.avalik ? ajakavaKiri(e, r, liik === "ajakava", link)
+          : linkKiri(e, r, link);
+  return { kiri: { nimi: r.nimi, regIds: [r.id], kellele: kiri.kellele, teema: kiri.teema, tekst: kiri.tekst } };
+}
+
+const ajakavaOotel = (regs) => regs.filter((r) => ["ajakava", "muutus"].includes(ootelKiri(r)));
+
+// Üks ajakava kiri kõigile pimekoopiaga: isiklikke linke sees pole.
+async function hUhineKiri(ctx, { id }) {
+  const e = await laeEtapp(ctx, id);
+  const saajad = ajakavaOotel(await ctx.repo.registreeringud(e.id));
+  if (!e.avalik || !saajad.length) throw new Viga("Ajakava kirju ootel pole.");
+  const esimest = saajad.some((r) => ootelKiri(r) === "ajakava");
+  return { kiri: {
+    regIds: saajad.map((r) => r.id),
+    pimekoopia: [...new Set(saajad.map((r) => r.email))],
+    teema: ajakavaTeema(e, esimest),
+    tekst: `Tere!\n\n${esimest ? "Loos ja ajakava on valmis." : "Ajakavas on muudatusi."} Vaata oma mänguaegu siit:\n` +
+      `${ctx.base}/vus/?e=${encodeURIComponent(e.id)}\n\nKalendrifail on sinu isiklikul lehel (link kutses).${allkiri(e)}`,
+  } };
+}
+
+async function hKiriSaadetud(ctx, { id, regIds }) {
+  const e = await laeEtapp(ctx, id);
+  const valitud = new Set(Array.isArray(regIds) ? regIds : []);
+  const regs = (await ctx.repo.registreeringud(e.id)).filter((r) => valitud.has(r.id));
+  if (!regs.length) throw new Viga("Osalejat ei leitud.", 404);
+  const aeg = new Date().toISOString();
+  for (const r of regs) r.kiri = { aeg, ok: true };
+  await ctx.repo.salvestaRegid(regs);
+  logi(ctx, e, `Saatis kirja: ${regs.length > 3 ? `${regs.length} osalejat` : regs.map((r) => r.nimi).join(", ")}`);
+  await ctx.repo.salvestaEtapp(e);
+  return hOsalejad(ctx, { id: e.id });
+}
+
 async function hSaadaUuesti(ctx, { regId }) {
   const r = await ctx.repo.registreering(regId);
   if (!r) throw new Viga("Osalejat ei leitud.", 404);
   if (!r.email) throw new Viga(`${r.nimi}: e-posti pole. Lisa aadress või kopeeri link.`);
+  if (ctx.kasitsi) throw new Viga("Kirjad saadad oma postkastist: vali „Kirjuta kiri“.");
   const e = await laeEtapp(ctx, r.etappId);
   const link = await lisaLink(ctx, r);
   await ctx.repo.salvestaReg(r);
@@ -985,24 +1091,14 @@ async function hAvalda(ctx, { id }) {
   const paarid = [];
   for (const r of await ctx.repo.registreeringud(e.id)) {
     if (r.olek !== "osaleja" || !r.email) continue;
-    const read = mangijaMangud(e.avalik, r.nimi)
-      .map((m) => `  ${m.kell} · ${m.valjak} · ${m.nimi}: vastane ${m.vastane}`)
-      .join("\n");
-    const grupp = (e.avalik.loos.grupid || []).find((g) => g.mangijad.includes(r.nimi));
-    paarid.push({ r, kiri: {
-      kellele: r.email,
-      teema: esimest ? `Loos ja ajakava: ${e.nimi}` : `Ajakava muutus: ${e.nimi}`,
-      tekst:
-        `Tere, ${r.nimi}!\n\n${esimest ? "Loos ja ajakava on valmis." : "Ajakavas on muudatusi, allpool on sinu kehtivad ajad."}\n` +
-        (grupp ? `Oled grupis ${grupp.id}: ${grupp.mangijad.join(", ")}.\n` : "") +
-        `\nSinu mängud:\n${read || "  ajad selguvad tabeli edenedes"}\n\n` +
-        `Loos, ajakava ja kalendrifail on sinu isiklikul lehel (link registreerimise kirjas).${allkiri(e)}`,
-    } });
+    // Saatmata esimene ajakava kiri jääb esimeseks ka siis, kui vahepeal avaldati muudatus.
+    const liik = esimest || (ctx.kasitsi && ootelKiri(r) === "ajakava") ? "ajakava" : "muutus";
+    paarid.push({ r, liik, kiri: ajakavaKiri(e, r, esimest) });
   }
   const { ok, vead } = await saadaRegidele(ctx, paarid);
   return {
     ...(await vasta(ctx, e)),
-    teade: `Avaldatud. Kirju saadeti: ${ok}.${vead.length ? ` Ebaõnnestus: ${vead.map((r) => r.nimi).join(", ")}.` : ""}`,
+    teade: ctx.kasitsi ? `Avaldatud. Saatmist ootab kirju: ${paarid.length} (vaheleht „Osalejad“).` : `Avaldatud. Kirju saadeti: ${ok}.${vead.length ? ` Ebaõnnestus: ${vead.map((r) => r.nimi).join(", ")}.` : ""}`,
   };
 }
 
@@ -1153,6 +1249,9 @@ export const TOIMINGUD = {
   "h-kustuta-mangija": [hKustutaMangija, 2],
   "h-kutsu": [hKutsu, 2],
   "h-link": [hLink, 2],
+  "h-kiri": [hKiri, 2],
+  "h-uhine-kiri": [hUhineKiri, 2],
+  "h-kiri-saadetud": [hKiriSaadetud, 2],
   "h-saada-uuesti": [hSaadaUuesti, 2],
   "h-loosi": [hLoosi, 2],
   "h-tuhista-loos": [hTuhistaLoos, 2],

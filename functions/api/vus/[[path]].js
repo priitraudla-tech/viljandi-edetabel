@@ -124,10 +124,8 @@ export class D1Repo {
 
 // Vastus on iga kirja kohta {} või { viga }. Haldur näeb viga osaleja real.
 function saatja(env) {
-  if (!env.RESEND_API_KEY || !env.VUS_FROM) {
-    const pole = { viga: "kirjade saatmine pole seadistatud" };
-    return { saada: async () => pole, saadaKoik: async (kirjad) => kirjad.map(() => pole), testreziim: true };
-  }
+  // Ilma Resendita saadab korraldaja kirjad oma postkastist (teenus.js: ctx.kasitsi).
+  if (!env.RESEND_API_KEY || !env.VUS_FROM) return { kasitsi: true, testreziim: true };
   const sisu = (kiri) => ({
     from: env.VUS_FROM,
     to: [kiri.kellele],
@@ -250,6 +248,7 @@ export async function onRequest(context) {
     nyyd: () => tallinnaAeg(),
     // Isiklik link ekraanil ainult sisseloginud testijale, mitte avalikule külastajale.
     testreziim: kirjad.testreziim && !!keegi && keegi.roll !== "sisestaja",
+    kasitsi: !!kirjad.kasitsi,
     saada: kirjad.saada,
     saadaKoik: kirjad.saadaKoik,
     kasutaja: keegi,
