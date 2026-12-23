@@ -1,6 +1,7 @@
 // Avalik leht: etappide nimekiri, etapi vaade ja registreerumise vorm.
 
 import { kutsu, edetabel, BAAS } from "./pood.js";
+import { lahimNimi } from "./nimed.js";
 import {
   $, el, asenda, OLEK, margis, teade, demoRiba, kuvaLoos, kuvaAjakava, loosiLegend, etapiInfo, laadimine, vigaKasti, kuvaTulemused,
   kuupaevTekst,
@@ -36,7 +37,15 @@ function vorm(e, nimed) {
     varaseim: el("input", { name: "varaseim", type: "time", step: "900" }),
     markus: el("textarea", { name: "markus", maxlength: "300", rows: "3" }),
     noustun: el("input", { name: "noustun", type: "checkbox", required: true }),
+    kutsed: el("input", { name: "kutsed", type: "checkbox" }),
   };
+  // Kirjaviga nimes: pakume edetabeli nimekuju, muidu läheks mängija loosis viimaseks.
+  const vihje = el("span", { class: "small", role: "status" });
+  valjad.nimi.addEventListener("change", () => {
+    const l = lahimNimi(valjad.nimi.value, nimed);
+    asenda(vihje, l ? ["Edetabelis on ", el("b", { text: l }), ". ",
+      el("button", { class: "vus-btn ghost small", type: "button", text: "See olen mina", onclick: () => { valjad.nimi.value = l; asenda(vihje); } })] : null);
+  });
   const turnstile = info.turnstile ? el("div", { class: "cf-turnstile", "data-sitekey": info.turnstile, "data-language": "et" }) : null;
   if (turnstile && !document.querySelector("script[data-turnstile]"))
     document.head.append(el("script", { src: "https://challenges.cloudflare.com/turnstile/v0/api.js", async: true, defer: true, "data-turnstile": "1" }));
@@ -45,6 +54,7 @@ function vorm(e, nimed) {
     el("datalist", { id: "vus-nimed" }, nimed.map((n) => el("option", { value: n }))),
     el("label", { class: "admin-field" }, "Ees- ja perekonnanimi", valjad.nimi,
       el("span", { class: "muted small", text: "Kui oled edetabelis, vali nimi nimekirjast." })),
+    vihje,
     el("label", { class: "admin-field" }, "E-post", valjad.email),
     el("div", { class: "rida" },
       el("label", { class: "admin-field" }, "Telefon (valikuline)", valjad.telefon),
@@ -52,6 +62,8 @@ function vorm(e, nimed) {
     el("label", { class: "admin-field" }, "Märkus korraldajale (valikuline)", valjad.markus),
     el("label", { class: "vus-noustun" }, valjad.noustun,
       el("span", { text: "Nõustun, et mu nimi on nähtav osalejate nimekirjas, loosis ja tulemustes. E-posti ja telefoni kasutatakse ainult selle etapi korraldamiseks ning need kustutatakse 60 päeva pärast etappi." })),
+    el("label", { class: "vus-noustun" }, valjad.kutsed,
+      el("span", { text: "Saada mulle kutse ka järgmistele etappidele (valikuline). Siis jäävad mu nimi, e-post ja telefon korraldaja mängijate nimekirja, kuni ma lahkun. Lahkumise link on iga kutse lõpus." })),
     turnstile,
     el("button", { class: "admin-submit", type: "submit", text: "Registreeru" }),
     status,
@@ -67,7 +79,7 @@ function vorm(e, nimed) {
       if (turnstile) andmed.turnstile = f.querySelector("[name=cf-turnstile-response]")?.value || "";
       const v = await kutsu("registreeru", andmed);
       f.replaceWith(el("div", { class: "vus-card" },
-        el("h3", { text: "Peaaegu valmis" }),
+        el("h3", { text: v.kiri || v.link ? "Peaaegu valmis" : "Kiri ei läinud teele" }),
         el("p", { text: v.teade }),
         v.link ? el("p", { class: "muted small" }, "Testrežiim: kiri läks demo-postkasti. ",
           el("a", { class: "vus-btn small", href: v.link, text: "Ava kinnituslink" })) : null));
@@ -81,11 +93,15 @@ function vorm(e, nimed) {
 }
 
 function kadunudLink(e) {
+  const avatud = e.olek === "avatud";
   const status = el("p", { class: "admin-status", role: "status" });
   const email = el("input", { type: "email", required: true, autocomplete: "email" });
   const f = el("form", { class: "vus-vorm" },
-    el("label", { class: "admin-field" }, "Registreerumisel kasutatud e-post", email),
-    el("button", { class: "vus-btn ghost", type: "submit", text: "Saada link uuesti" }), status);
+    el("p", { class: "muted small", text: avatud
+      ? "Kui oled korraldaja mängijate nimekirjas või juba registreerunud, piisab e-postist. Saadame sulle lingi, kus vastad ühe nupuga. Parooli pole."
+      : "Saadame sulle uue lingi loosi ja oma mänguaegadega." }),
+    el("label", { class: "admin-field" }, "E-post", email),
+    el("button", { class: `vus-btn${avatud ? "" : " ghost"}`, type: "submit", text: "Saada mulle link" }), status);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {
@@ -96,7 +112,7 @@ function kadunudLink(e) {
       teade(status, err.message, "error");
     }
   });
-  return el("details", { class: "vus-card" }, el("summary", { text: "Registreerusid juba? Saa oma link uuesti" }), f);
+  return el("section", { class: "vus-card" }, el("h3", { text: avatud ? "Oled varem mänginud või link kadunud?" : "Registreerusid ja link on kadunud?" }), f);
 }
 
 async function etapp(id) {
@@ -114,20 +130,21 @@ async function etapp(id) {
       : el("p", { class: "muted", text: "Veel pole kedagi." }),
   );
   const parem = el("div", {});
+  if (e.olek === "avatud") parem.append(kadunudLink(e));
   if (e.olek === "avatud" && e.taid) {
     parem.append(el("section", { class: "vus-card" },
       el("h3", { text: "Kohad on täis" }),
       el("p", { class: "muted", text: "Kui keegi loobub, avaneb vorm siin uuesti." })));
   } else if (e.olek === "avatud") {
     parem.append(el("section", { class: "vus-card" },
-      el("h3", { text: "Registreeru" }),
+      el("h3", { text: "Uus mängija või uus e-post" }),
       vorm(e, et.nimed)));
   } else {
     parem.append(el("section", { class: "vus-card" },
       el("h3", { text: "Registreerimine on suletud" }),
       el("p", { class: "muted", text: e.avalik ? "Loos ja ajakava on allpool." : "Loos ja ajakava avaldatakse siin ja saadetakse osalejatele e-postiga." })));
   }
-  parem.append(kadunudLink(e));
+  if (e.olek !== "avatud") parem.append(kadunudLink(e));
   asenda(vaade, el("div", { class: "vus-kaks" }, vasak, parem));
 
   if (e.avalik) {

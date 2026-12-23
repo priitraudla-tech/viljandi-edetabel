@@ -7,6 +7,7 @@ import {
   aseta, loosi, loosiLukud, vaikeFormaat, sobivadFormaadid, FORMAADID, teeAjakava, reeglid,
   nihuta as nihutaAjakavas, vaheta as vahetaLoosis, liiguta as liigutaLoosis, kell, osalised, norm,
 } from "./core.js";
+import { sarnane } from "./nimed.js";
 import { seis, normSkoor, turniirifail, TYYBID, kehtetuks } from "./tulemused.js";
 
 export class Viga extends Error {
@@ -127,6 +128,27 @@ async function leiaTokeniga(ctx, t) {
 
 const isiklikLink = (ctx, token) => `${ctx.base}/vus/minu/?t=${token}`;
 
+// Uus isiklik link. Varem saadetud lingid jäävad kehtima (meeldetuletus ei tohi esimest kutset rikkuda).
+async function lisaLink(ctx, r) {
+  const token = juhuslik();
+  if (r.tokenRasi) r.vanadRasid = [...(r.vanadRasid || []), r.tokenRasi].slice(-8);
+  r.tokenRasi = await rasi(token);
+  return isiklikLink(ctx, token);
+}
+
+// Saadab kirjad ja jätab iga registreeringu juurde meelde, kas kiri läks teele.
+async function saadaRegidele(ctx, paarid) {
+  if (!paarid.length) return { ok: 0, vead: [] };
+  const kirjad = paarid.map((p) => p.kiri);
+  let v = [];
+  if (ctx.saadaKoik) v = await ctx.saadaKoik(kirjad);
+  else for (const k of kirjad) v.push(await ctx.saada(k));
+  const aeg = new Date().toISOString();
+  paarid.forEach(({ r }, i) => { r.kiri = { aeg, ok: !v[i]?.viga, ...(v[i]?.viga ? { viga: tekst(v[i].viga, 200) } : {}) }; });
+  await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
+  return { ok: paarid.filter(({ r }) => r.kiri.ok).length, vead: paarid.filter(({ r }) => !r.kiri.ok).map(({ r }) => r) };
+}
+
 function allkiri(e) {
   return `\n\n—\n${e.nimi} · ${kuupaevTekst(e.kuupaev)} · ${e.koht}\nViljandi üksikmängu sari (VÜS)`;
 }
@@ -152,11 +174,15 @@ async function etapp(ctx, { id }) {
   return { etapp: avalikEtapp(e, await ctx.repo.registreeringud(e.id), ctx.nyyd()) };
 }
 
+// Sama inimese kirje: sama e-post ja (peaaegu) sama nimi. Üks aadress võib olla mitmel pereliikmel.
+const omaKirje = (list, nimi, email) => list.find((x) => x.email && x.email === email && sarnane(x.nimi, nimi));
+const samaNimi = (a, b) => norm(a.nimi) === norm(b.nimi);
+
 async function registreeru(ctx, a) {
   const e = await ctx.repo.etapp(a.etappId);
   if (!e || e.olek === "mustand") throw new Viga("Etappi ei leitud.", 404);
   if (tegelikOlek(e, ctx.nyyd()) !== "avatud") throw new Viga("Registreerimine sellele etapile on suletud.");
-  const nimi = tekst(a.nimi, 60);
+  let nimi = tekst(a.nimi, 60);
   const email = tekst(a.email, 120).toLowerCase();
   const telefon = tekst(a.telefon, 30);
   const markus = tekst(a.markus, 300);
@@ -166,55 +192,95 @@ async function registreeru(ctx, a) {
   if (varaseim && !KELL.test(varaseim)) throw new Viga("Kellaaeg kujul 11:00.");
   if (!a.noustun) throw new Viga("Registreerumiseks on vaja nõusolekut andmete kasutamisega.");
 
+  // Nimekirjas olija saab oma õige nimekuju ka siis, kui kirjutas selle veidi valesti.
+  const mangija = omaKirje(await ctx.repo.mangijad(), nimi, email);
+  if (mangija) nimi = mangija.nimi;
   const regs = await ctx.repo.registreeringud(e.id);
-  let r = regs.find((x) => x.email === email && x.olek !== "loobunud");
-  if (!(r && r.olek === "osaleja") && kohadTais(e, regs)) throw new Viga("Kohad on täis.");
-  const token = juhuslik();
-  if (r) {
-    r.tokenRasi = await rasi(token);
-  } else {
-    r = {
-      id: juhuslik(9), etappId: e.id, nimi, email, telefon, markus, varaseim,
-      olek: "kinnitamata", makstud: false, aeg: new Date().toISOString(), tokenRasi: await rasi(token),
-    };
-  }
+  let r = omaKirje(regs, nimi, email);
+  if (regs.some((x) => x !== r && x.olek === "osaleja" && norm(x.nimi) === norm(nimi)))
+    throw new Viga(`${nimi} on juba kirjas. Kui see oled sina, küsi oma link uuesti või võta ühendust korraldajaga.`);
+  if (r?.olek !== "osaleja" && kohadTais(e, regs)) throw new Viga("Kohad on täis.");
+  if (!r) r = { id: juhuslik(9), etappId: e.id, nimi, email, makstud: false };
+  if (!["osaleja", "kontroll"].includes(r.olek))
+    Object.assign(r, { olek: "kinnitamata", nimi, telefon, markus, varaseim, aeg: new Date().toISOString() });
+  if (mangija) r.mangijaId = mangija.id;
+  if (a.kutsed) r.soovibKutseid = true;
+  const link = await lisaLink(ctx, r);
   await ctx.repo.salvestaReg(r);
-  const link = isiklikLink(ctx, token);
-  await ctx.saada({
-    kellele: email,
-    teema: `Kinnita registreerumine: ${e.nimi}`,
-    tekst:
-      `Tere, ${r.nimi}!\n\nKinnita oma registreerumine sellel lingil:\n${link}\n\n` +
-      `Sama link on sinu isiklik leht: seal näed oma olekut, hiljem ka loosi ja mänguaegu, ning saad vajadusel loobuda.\n` +
-      `Kui sa ei registreerunud, ära tee midagi: ilma kinnituseta registreering ei kehti.${allkiri(e)}`,
-    link,
-  });
+  const { ok } = await saadaRegidele(ctx, [{ r, kiri: linkKiri(e, r, link) }]);
   return {
-    teade: "Saatsime sulle kirja. Registreering kehtib pärast seda, kui klõpsad kirjas oleval lingil.",
+    teade: ok || ctx.testreziim
+      ? "Saatsime sulle kirja. Registreering kehtib pärast seda, kui avad kirjas oleva lingi. Kui kirja pole, vaata rämpsposti."
+      : "Sinu andmed on kirjas, aga kinnituskirja saatmine ebaõnnestus. Korraldaja näeb seda ja saab su käsitsi kinnitada. Kiire korral helista korraldajale.",
+    kiri: ok > 0,
     ...(ctx.testreziim ? { link } : {}),
   };
+}
+
+function linkKiri(e, r, link) {
+  if (r.olek === "kinnitamata") {
+    return {
+      kellele: r.email, link,
+      teema: `Kinnita registreerumine: ${e.nimi}`,
+      tekst:
+        `Tere, ${r.nimi}!\n\nKinnita oma registreerumine sellel lingil:\n${link}\n\n` +
+        `Sama link on sinu isiklik leht: seal näed oma olekut, hiljem ka loosi ja mänguaegu, ning saad vajadusel loobuda.\n` +
+        `Kui sa ei registreerunud, ära tee midagi: ilma kinnituseta registreering ei kehti.${allkiri(e)}`,
+    };
+  }
+  return {
+    kellele: r.email, link,
+    teema: `Sinu link: ${e.nimi}`,
+    tekst: `Tere, ${r.nimi}!\n\nSinu isiklik leht (${r.olek === "osaleja" ? "oled kirjas" : "siin saad vastata, kas tuled"}):\n${link}\n\nParooli pole vaja. Link on ainult sinu oma, ära jaga seda edasi.${allkiri(e)}`,
+  };
+}
+
+const oledKirjasKiri = (e, r, link) => ({
+  kellele: r.email, ...(link ? { link } : {}),
+  teema: `Oled kirjas: ${e.nimi}`,
+  tekst:
+    `Tere, ${r.nimi}!\n\nRegistreering on kinnitatud, oled osalejate nimekirjas.` +
+    `\nLoosi ja ajakava saadame pärast registreerimise sulgumist.\n` +
+    `${link ? `Isiklik leht (loos, mänguajad, loobumine):\n${link}` : "Isiklik leht: sama link, millega registreeringu kinnitasid."}${allkiri(e)}`,
+});
+
+// Registreering jõustub. Kui nimi kuulub nimekirjas teisele aadressile, otsustab haldur.
+async function joustu(ctx, r, regs) {
+  const nimekiri = await ctx.repo.mangijad();
+  const teised = regs.filter((x) => x.id !== r.id && samaNimi(x, r));
+  const voorasNimi = !r.kontrollitud &&
+    nimekiri.some((m) => samaNimi(m, r) && m.email && m.email !== r.email);
+  if (voorasNimi || teised.some((x) => x.olek === "osaleja")) {
+    r.olek = "kontroll";
+  } else {
+    r.olek = "osaleja";
+    r.kinnitatud = new Date().toISOString();
+    for (const x of teised) if (["kutsutud", "kinnitamata"].includes(x.olek)) await ctx.repo.kustutaReg(x.id);
+    if (r.soovibKutseid) await lisaNimekirja(ctx, r, nimekiri);
+  }
+  await ctx.repo.salvestaReg(r);
+}
+
+async function lisaNimekirja(ctx, r, nimekiri) {
+  const m = nimekiri.find((x) => samaNimi(x, r)) || { id: juhuslik(9), lahku: juhuslik(12), nimi: r.nimi, lisatud: new Date().toISOString() };
+  Object.assign(m, { email: r.email, telefon: r.telefon || m.telefon || "", kutsed: true, loobusIse: false });
+  r.mangijaId = m.id;
+  await ctx.repo.salvestaMangijad([m]);
 }
 
 async function minu(ctx, { t }) {
   const { r, e } = await leiaTokeniga(ctx, t);
   let kinnitati = false;
   let taid = false;
+  const avatud = tegelikOlek(e, ctx.nyyd()) === "avatud";
   if (r.olek === "kinnitamata") {
     const koik = await ctx.repo.registreeringud(e.id);
-    if (tegelikOlek(e, ctx.nyyd()) !== "avatud" || kohadTais(e, koik, r.id)) {
+    if (!avatud || kohadTais(e, koik, r.id)) {
       taid = true;
     } else {
-      r.olek = "osaleja";
-      r.kinnitatud = new Date().toISOString();
-      await ctx.repo.salvestaReg(r);
-      kinnitati = true;
-      await ctx.saada({
-        kellele: r.email,
-        teema: `Oled kirjas: ${e.nimi}`,
-        tekst:
-          `Tere, ${r.nimi}!\n\nRegistreering on kinnitatud, oled osalejate nimekirjas.` +
-          `\nLoosi ja ajakava saadame pärast registreerimise sulgumist.\nIsiklik leht: sama link, millega registreeringu kinnitasid.${allkiri(e)}`,
-      });
+      await joustu(ctx, r, koik);
+      kinnitati = r.olek === "osaleja";
+      if (kinnitati) await saadaRegidele(ctx, [{ r, kiri: oledKirjasKiri(e, r) }]);
     }
   }
   const regs = jarjestatud(await ctx.repo.registreeringud(e.id));
@@ -228,8 +294,29 @@ async function minu(ctx, { t }) {
     },
     etapp: avalik,
     mangud: mangijaMangud(e.avalik, r.nimi),
-    saabLoobuda: avalik.olek === "avatud" && r.olek !== "loobunud",
+    saabLoobuda: avatud && r.olek !== "loobunud",
+    saabTulla: avatud && ["kutsutud", "loobunud"].includes(r.olek) && !avalik.taid,
   };
+}
+
+// Vastus kutsele. Eraldi nupp, sest meilifiltrid avavad linke ka ise.
+async function vastaKutsele(ctx, { t, tulen, varaseim, markus }) {
+  const { r, e } = await leiaTokeniga(ctx, t);
+  if (tegelikOlek(e, ctx.nyyd()) !== "avatud")
+    throw new Viga("Registreerimise tähtaeg on möödas. Võta ühendust korraldajaga.");
+  if (!tulen) {
+    r.olek = "loobunud";
+    await ctx.repo.salvestaReg(r);
+    return { olek: r.olek };
+  }
+  if (["osaleja", "kontroll"].includes(r.olek)) return { olek: r.olek };
+  const regs = await ctx.repo.registreeringud(e.id);
+  if (kohadTais(e, regs, r.id)) throw new Viga("Kohad on täis. Kui keegi loobub, saad siit uuesti proovida.");
+  const kellaaeg = tekst(varaseim, 5);
+  if (kellaaeg && !KELL.test(kellaaeg)) throw new Viga("Kellaaeg kujul 11:00.");
+  Object.assign(r, { varaseim: kellaaeg, markus: tekst(markus, 300), aeg: new Date().toISOString() });
+  await joustu(ctx, r, regs);
+  return { olek: r.olek };
 }
 
 async function loobu(ctx, { t }) {
@@ -241,14 +328,25 @@ async function loobu(ctx, { t }) {
   return { teade: "Loobumine on kirjas." };
 }
 
+// Mängija ise lahkub: kontaktid kustuvad, nimi jääb märkega, et uus import teda tagasi ei tooks.
+const unusta = (m) => Object.assign(m, { email: null, telefon: "", kutsed: false, loobusIse: true });
+
+async function lahku(ctx, { k, kustuta }) {
+  const m = k && String(k).length >= 12 ? (await ctx.repo.mangijad()).find((x) => x.lahku === k) : null;
+  if (!m) throw new Viga("Link on vigane. Kirjuta korraldajale, kui sa kutseid enam ei soovi.", 404);
+  if (kustuta) unusta(m);
+  else Object.assign(m, { kutsed: false, loobusIse: true });
+  await ctx.repo.salvestaMangijad([m]);
+  return { teade: kustuta ? "Sinu e-post ja telefon on mängijate nimekirjast kustutatud." : "Rohkem me sulle kutseid ei saada. Registreeruda saad etappide lehel ikka." };
+}
+
 async function kustutaAndmed(ctx, { t }) {
   const { r, e } = await leiaTokeniga(ctx, t);
   const avatud = tegelikOlek(e, ctx.nyyd()) === "avatud";
+  const m = (await ctx.repo.mangijad()).find((x) => x.email && x.email === r.email && samaNimi(x, r));
+  if (m) await ctx.repo.salvestaMangijad([unusta(m)]);
   if (avatud) r.olek = "loobunud";
-  r.email = null;
-  r.telefon = "";
-  r.markus = "";
-  r.tokenRasi = null;
+  tyhjenda(r);
   await ctx.repo.salvestaReg(r);
   return {
     teade: avatud
@@ -257,27 +355,45 @@ async function kustutaAndmed(ctx, { t }) {
   };
 }
 
+function tyhjenda(r) {
+  Object.assign(r, { email: null, telefon: "", markus: "", tokenRasi: null });
+  delete r.vanadRasid;
+  delete r.kiri;
+}
+
+const LINGI_PAUS = 2 * 60e3;
+const hiljuti = (r, ms) => !!r.kiri?.ok && Date.now() - Date.parse(r.kiri.aeg) < ms;
+
+// Ainult e-postiga: olemasolev registreering või, kui aadress on mängijate nimekirjas, uus kutse.
 async function uusLink(ctx, { etappId, email }) {
+  const teade = "Kui see aadress on meil kirjas, on link teel. Kui kirja pole, vaata rämpsposti.";
   const e = await ctx.repo.etapp(etappId);
   const aadress = tekst(email, 120).toLowerCase();
-  if (e && EPOST.test(aadress)) {
-    const r = (await ctx.repo.registreeringud(e.id)).find((x) => x.email === aadress && x.olek !== "loobunud");
-    if (r) {
-      const token = juhuslik();
-      r.tokenRasi = await rasi(token);
-      await ctx.repo.salvestaReg(r);
-      const link = isiklikLink(ctx, token);
-      await ctx.saada({
-        kellele: aadress,
-        teema: `Sinu link: ${e.nimi}`,
-        tekst: `Tere, ${r.nimi}!\n\nSinu isiklik leht:\n${link}\n\nVana link enam ei kehti.${allkiri(e)}`,
-        link,
-      });
-      if (ctx.testreziim) return { teade: "Uus link on teel.", link };
-    }
+  if (!e || e.olek === "mustand" || !EPOST.test(aadress)) return { teade };
+  const avatud = tegelikOlek(e, ctx.nyyd()) === "avatud";
+  const regs = await ctx.repo.registreeringud(e.id);
+  const read = regs.filter((x) => x.email === aadress && (avatud || x.olek === "osaleja"));
+  if (avatud) {
+    for (const m of await ctx.repo.mangijad())
+      if (m.email === aadress && !regs.some((x) => samaNimi(x, m))) read.push(kutseReg(e, m));
   }
-  return { teade: "Kui see aadress on etapile registreeritud, on uus link teel." };
+  const paarid = [];
+  for (const r of read.slice(0, 5)) {
+    if (hiljuti(r, LINGI_PAUS) && !ctx.testreziim) continue;
+    const link = await lisaLink(ctx, r);
+    paarid.push({ r, kiri: linkKiri(e, r, link) });
+  }
+  if (paarid.length) {
+    await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
+    await saadaRegidele(ctx, paarid);
+  }
+  return { teade, ...(ctx.testreziim && paarid.length ? { link: paarid[0].kiri.link } : {}) };
 }
+
+const kutseReg = (e, m) => ({
+  id: juhuslik(9), etappId: e.id, mangijaId: m.id, nimi: m.nimi, email: m.email, telefon: m.telefon || "", markus: "",
+  varaseim: "", olek: "kutsutud", makstud: false, aeg: new Date().toISOString(),
+});
 
 // ---------- korraldaja toimingud ----------
 
@@ -297,6 +413,8 @@ function haldusEtapp(e, regs) {
     loendus: {
       osalejaid: regs.filter((x) => x.olek === "osaleja").length,
       kinnitamata: regs.filter((x) => x.olek === "kinnitamata").length,
+      kutsutud: regs.filter((x) => x.olek === "kutsutud").length,
+      kontroll: regs.filter((x) => x.olek === "kontroll").length,
     },
     hoiatused: [...kontroll.vead, ...kontroll.hoiatused].map((x) => x.tekst),
     sobivad: sobivadFormaadid(regs.filter((x) => x.olek === "osaleja").length),
@@ -364,14 +482,9 @@ async function puhasta(ctx) {
   const tana = tallinnaAeg(new Date(Date.now() - SAILITUS_PAEVI * 864e5)).slice(0, 10);
   for (const e of await ctx.repo.etapid()) {
     if (e.kuupaev >= tana) continue;
-    for (const r of await ctx.repo.registreeringud(e.id)) {
-      if (!r.email && !r.telefon && !r.markus) continue;
-      r.email = null;
-      r.telefon = "";
-      r.markus = "";
-      r.tokenRasi = null;
-      await ctx.repo.salvestaReg(r);
-    }
+    const vanad = (await ctx.repo.registreeringud(e.id)).filter((r) => r.email || r.telefon || r.markus);
+    vanad.forEach(tyhjenda);
+    if (vanad.length) await ctx.repo.salvestaRegid(vanad);
   }
 }
 
@@ -446,54 +559,254 @@ async function hOlek(ctx, { id, olek }) {
 
 async function hOsalejad(ctx, { id }) {
   const e = await laeEtapp(ctx, id);
-  const regs = jarjestatud(await ctx.repo.registreeringud(e.id)).map(({ tokenRasi, ...r }) => r);
-  return { osalejad: regs };
+  const koik = await ctx.repo.registreeringud(e.id);
+  const nimekiri = await ctx.repo.mangijad();
+  return {
+    osalejad: jarjestatud(koik).map(({ tokenRasi, vanadRasid, ...r }) => r),
+    kutsed: {
+      nimekirjas: nimekiri.filter((m) => m.email && m.kutsed).length,
+      uusi: kutsumata(nimekiri, koik).length,
+      vastamata: vastamata(nimekiri, koik).length,
+    },
+  };
 }
 
 async function hLisaOsaleja(ctx, { id, nimi, email, telefon }) {
   const e = await laeEtapp(ctx, id);
   const n = tekst(nimi, 60);
   if (n.length < 3) throw new Viga("Nimi on puudu.");
-  const aadress = tekst(email, 120).toLowerCase();
+  // Nimekirjas olija kontaktid tulevad nimekirjast, kui haldur neid ei kirjutanud.
+  const m = (await ctx.repo.mangijad()).find((x) => norm(x.nimi) === norm(n));
+  const aadress = tekst(email, 120).toLowerCase() || m?.email || "";
   if (aadress && !EPOST.test(aadress)) throw new Viga("E-posti aadress ei tundu õige.");
   const regs = await ctx.repo.registreeringud(e.id);
-  if (regs.some((x) => norm(x.nimi) === norm(n) && x.olek !== "loobunud")) throw new Viga(`${n} on juba nimekirjas.`);
-  const token = juhuslik();
+  const olemas = regs.find((x) => norm(x.nimi) === norm(n) && x.olek !== "loobunud") || regs.find((x) => norm(x.nimi) === norm(n));
+  if (olemas && !["loobunud", "kutsutud"].includes(olemas.olek)) throw new Viga(`${n} on juba nimekirjas.`);
   const r = {
-    id: juhuslik(9), etappId: e.id, nimi: n, email: aadress || null, telefon: tekst(telefon, 30), markus: "",
-    varaseim: "", olek: "osaleja", makstud: false, aeg: new Date().toISOString(), tokenRasi: await rasi(token),
-    lisasKorraldaja: true,
+    id: juhuslik(9), etappId: e.id, markus: "", varaseim: "", makstud: false, ...(olemas || {}),
+    nimi: m?.nimi || n, email: aadress || null, telefon: tekst(telefon, 30) || olemas?.telefon || m?.telefon || "",
+    olek: "osaleja", aeg: new Date().toISOString(), lisasKorraldaja: true, kontrollitud: true,
   };
+  if (m) r.mangijaId = m.id;
+  const link = await lisaLink(ctx, r);
   await ctx.repo.salvestaReg(r);
-  logi(ctx, e, `Lisas osaleja: ${n}`);
+  logi(ctx, e, `Lisas osaleja: ${r.nimi}`);
   await ctx.repo.salvestaEtapp(e);
   if (aadress) {
-    const link = isiklikLink(ctx, token);
-    await ctx.saada({
+    await saadaRegidele(ctx, [{ r, kiri: {
       kellele: aadress,
       teema: `Oled kirjas: ${e.nimi}`,
-      tekst: `Tere, ${n}!\n\nKorraldaja lisas sind osalejate nimekirja.\nIsiklik leht (loos, mänguajad, loobumine):\n${link}${allkiri(e)}`,
+      tekst: `Tere, ${r.nimi}!\n\nKorraldaja lisas sind osalejate nimekirja.\nIsiklik leht (loos, mänguajad, loobumine):\n${link}${allkiri(e)}`,
       link,
-    });
+    } }]);
   }
   return hOsalejad(ctx, { id });
 }
 
-async function hMuudaOsaleja(ctx, { regId, makstud, olek }) {
+// Asendab nime kõikjal, kus see on täpne väärtus (loos, tulemused, hetktõmmised).
+const asendaNimi = (x, vana, uus) =>
+  x === vana ? uus
+    : Array.isArray(x) ? x.map((y) => asendaNimi(y, vana, uus))
+      : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, asendaNimi(y, vana, uus)]))
+        : x;
+
+// Vale aadressi saaja ei tohi vana lingiga enam ligi pääseda.
+function uusAadress(r, email) {
+  r.email = email;
+  r.tokenRasi = null;
+  delete r.vanadRasid;
+  delete r.kiri;
+}
+
+async function hMuudaOsaleja(ctx, { regId, makstud, olek, nimi, email, telefon, nimekirja }) {
   const r = await ctx.repo.registreering(regId);
   if (!r) throw new Viga("Osalejat ei leitud.", 404);
-  if (typeof makstud === "boolean") r.makstud = makstud;
-  if (olek) {
-    if (!["osaleja", "loobunud"].includes(olek)) throw new Viga("Tundmatu olek.");
-    r.olek = olek;
+  const e = await laeEtapp(ctx, r.etappId);
+  const regs = await ctx.repo.registreeringud(e.id);
+  const teised = regs.filter((x) => x.id !== r.id);
+  const muutused = [];
+  let teata = false;
+  if (tekst(email, 120) && !EPOST.test(tekst(email, 120))) throw new Viga("E-posti aadress ei tundu õige.");
+  if (nimi !== undefined && tekst(nimi, 60) !== r.nimi) {
+    const uus = tekst(nimi, 60);
+    if (uus.length < 3) throw new Viga("Nimi on puudu.");
+    if (e.lopetatud) throw new Viga("Etapp on lõpetatud, nime siin enam muuta ei saa.");
+    if (teised.some((x) => norm(x.nimi) === norm(uus) && x.olek !== "loobunud")) throw new Viga(`${uus} on juba nimekirjas.`);
+    if (e.loos?.asetus?.some((a) => a.nimi === uus)) throw new Viga(`${uus} on juba loosis.`);
+    const vana = r.nimi;
+    for (const v of ["loos", "avalik", "tulemused", "ajalugu"]) if (e[v]) e[v] = asendaNimi(e[v], vana, uus);
+    const m = r.mangijaId ? (await ctx.repo.mangijad()).find((x) => x.id === r.mangijaId && x.nimi === vana) : null;
+    if (m) await ctx.repo.salvestaMangijad([{ ...m, nimi: uus }]);
+    r.nimi = uus;
+    muutused.push(`Parandas nime: ${vana} → ${uus}`);
   }
+  if (email !== undefined && (tekst(email, 120).toLowerCase() || null) !== r.email) {
+    uusAadress(r, tekst(email, 120).toLowerCase() || null);
+    muutused.push(`${r.nimi}: uus e-post`);
+  }
+  if (telefon !== undefined) r.telefon = tekst(telefon, 30);
+  if (typeof makstud === "boolean") {
+    r.makstud = makstud;
+    muutused.push(`${r.nimi}: ${makstud ? "makstud" : "maksmata"}`);
+  }
+  if (olek && olek !== r.olek) {
+    if (!["osaleja", "loobunud"].includes(olek)) throw new Viga("Tundmatu olek.");
+    if (olek === "osaleja") {
+      if (teised.some((x) => samaNimi(x, r) && x.olek === "osaleja")) throw new Viga(`${r.nimi} on juba osalejate hulgas. Eemalda enne teine kirje või paranda nimi.`);
+      for (const x of teised) if (samaNimi(x, r) && ["kutsutud", "kinnitamata"].includes(x.olek)) await ctx.repo.kustutaReg(x.id);
+      teata = r.olek === "kontroll" && !!r.email;
+      r.kontrollitud = true;
+      if (r.email && (nimekirja || (r.soovibKutseid && teata))) await lisaNimekirja(ctx, r, await ctx.repo.mangijad());
+    }
+    r.olek = olek;
+    muutused.push(`${r.nimi}: ${olek}`);
+  }
+  const link = teata ? await lisaLink(ctx, r) : null;
   await ctx.repo.salvestaReg(r);
-  const e = await ctx.repo.etapp(r.etappId);
-  if (e) {
-    logi(ctx, e, typeof makstud === "boolean" ? `${r.nimi}: ${makstud ? "makstud" : "maksmata"}` : `${r.nimi}: ${olek}`);
+  if (muutused.length) {
+    muutused.forEach((x) => logi(ctx, e, x));
     await ctx.repo.salvestaEtapp(e);
   }
-  return hOsalejad(ctx, { id: r.etappId });
+  if (teata) await saadaRegidele(ctx, [{ r, kiri: oledKirjasKiri(e, r, link) }]);
+  return { ...(await hOsalejad(ctx, { id: e.id })), ...(await hEtapp(ctx, { id: e.id })) };
+}
+
+// ---------- mängijate nimekiri ja kutsed ----------
+
+const mangijaVaade = ({ lahku: _, ...m }) => m;
+
+async function hMangijad(ctx) {
+  const list = (await ctx.repo.mangijad()).sort((a, b) => a.nimi.localeCompare(b.nimi, "et"));
+  return { mangijad: list.map(mangijaVaade) };
+}
+
+async function hSalvestaMangija(ctx, { id, nimi, email, telefon, kutsed }) {
+  const list = await ctx.repo.mangijad();
+  const n = tekst(nimi, 60);
+  const aadress = tekst(email, 120).toLowerCase();
+  if (n.length < 3 || !n.includes(" ")) throw new Viga("Kirjuta ees- ja perekonnanimi.");
+  if (aadress && !EPOST.test(aadress)) throw new Viga("E-posti aadress ei tundu õige.");
+  if (list.some((x) => x.id !== id && norm(x.nimi) === norm(n))) throw new Viga(`${n} on juba nimekirjas.`);
+  const m = id ? list.find((x) => x.id === id) : { id: juhuslik(9), lahku: juhuslik(12), lisatud: new Date().toISOString() };
+  if (!m) throw new Viga("Mängijat ei leitud.", 404);
+  if (m.loobusIse && (kutsed || aadress !== (m.email || "")))
+    throw new Viga(`${m.nimi} loobus ise kutsetest. Tagasi saab ta tulla ainult ise, registreerumisvormi linnukesega.`);
+  await ctx.repo.salvestaMangijad([Object.assign(m, { nimi: n, email: aadress || null, telefon: tekst(telefon, 30), kutsed: !!kutsed })]);
+  return hMangijad(ctx);
+}
+
+async function hImpordiMangijad(ctx, { mangijad }) {
+  const sisse = (Array.isArray(mangijad) ? mangijad : []).slice(0, 300);
+  const list = await ctx.repo.mangijad();
+  const muudetud = new Map();
+  let lisatud = 0, uuendatud = 0;
+  const vahele = [];
+  for (const x of sisse) {
+    const nimi = tekst(x?.nimi, 60), email = tekst(x?.email, 120).toLowerCase(), telefon = tekst(x?.telefon, 30);
+    if (nimi.length < 3 || (email && !EPOST.test(email))) { vahele.push(nimi || email); continue; }
+    let m = list.find((y) => norm(y.nimi) === norm(nimi));
+    if (m?.loobusIse) { vahele.push(`${nimi} (loobus ise kutsetest)`); continue; }
+    if (!m) {
+      m = { id: juhuslik(9), lahku: juhuslik(12), nimi, email: email || null, telefon, kutsed: true, lisatud: new Date().toISOString() };
+      list.push(m);
+      lisatud++;
+    } else if ((email && email !== m.email) || (telefon && telefon !== m.telefon)) {
+      if (email) m.email = email;
+      if (telefon) m.telefon = telefon;
+      if (!muudetud.has(m.id)) uuendatud++;
+    } else continue;
+    muudetud.set(m.id, m);
+  }
+  if (muudetud.size) await ctx.repo.salvestaMangijad([...muudetud.values()]);
+  return {
+    ...(await hMangijad(ctx)),
+    teade: `Lisatud ${lisatud}, uuendatud ${uuendatud}.${vahele.length ? ` Vahele jäi: ${vahele.slice(0, 10).join(", ")}.` : ""}`,
+  };
+}
+
+async function hKustutaMangija(ctx, { id }) {
+  await ctx.repo.kustutaMangija(id);
+  return hMangijad(ctx);
+}
+
+const kutsumata = (nimekiri, regs) => nimekiri.filter((m) =>
+  m.email && m.kutsed && !regs.some((r) => r.mangijaId === m.id || samaNimi(r, m)));
+const vastamata = (nimekiri, regs) => regs.filter((r) => r.olek === "kutsutud" && r.email &&
+  nimekiri.some((m) => m.id === r.mangijaId && m.kutsed));
+
+function kutseKiri(ctx, e, r, m, link, meelde) {
+  const rida = (k, v) => (v ? `${k}: ${v}\n` : "");
+  return {
+    kellele: r.email, link,
+    teema: `${meelde ? "Meeldetuletus" : "Kutse"}: ${e.nimi}, ${kuupaevTekst(e.kuupaev)}`,
+    tekst:
+      `Tere, ${r.nimi}!\n\n${meelde ? "Me ei tea veel, kas tuled." : "Registreerimine on avatud."} Vasta siin, kas tuled või ei tule:\n${link}\n\n` +
+      rida("Aeg", `${kuupaevTekst(e.kuupaev)} kell ${e.seaded.algus}`) + rida("Koht", e.koht) + rida("Osavõtutasu", e.tasu) +
+      rida("Vasta hiljemalt", tahtaegTekst(e.tahtaeg)) + (e.info ? `\n${e.info}\n` : "") +
+      `\nParooli pole vaja. Link on ainult sinu oma, ära jaga seda edasi.${allkiri(e)}` +
+      (m ? `\n\nSaad selle kirja, sest oled VÜS mängijate nimekirjas. Kui sa kutseid ei soovi:\n${ctx.base}/vus/minu/?lahku=${m.lahku}` : ""),
+  };
+}
+
+const KORRAGA = 100; // Resendi hulgikutse ja tasuta päevapiir
+const MEELDE_PAUS = 60 * 60e3;
+
+async function hKutsu(ctx, { id, kellele }) {
+  const e = await laeEtapp(ctx, id);
+  if (tegelikOlek(e, ctx.nyyd()) !== "avatud") throw new Viga("Ava enne registreerimine, siis saada kutsed.");
+  const regs = await ctx.repo.registreeringud(e.id);
+  if (kohadTais(e, regs)) throw new Viga("Kohad on täis, kutseid pole mõtet saata.");
+  const nimekiri = await ctx.repo.mangijad();
+  const meelde = kellele === "vastamata";
+  const koik = meelde
+    ? vastamata(nimekiri, regs).filter((r) => !hiljuti(r, MEELDE_PAUS))
+    : kutsumata(nimekiri, regs).map((m) => kutseReg(e, m));
+  if (!koik.length) throw new Viga(meelde ? "Meelde tuletada pole kellelegi (viimasest kirjast peab olema vähemalt tund)." : "Kõik nimekirjas olijad on juba kutsutud.");
+  const paarid = [];
+  for (const r of koik.slice(0, KORRAGA)) {
+    const m = nimekiri.find((x) => x.id === r.mangijaId);
+    if (m.email && m.email !== r.email) uusAadress(r, m.email);
+    const link = await lisaLink(ctx, r);
+    paarid.push({ r, kiri: kutseKiri(ctx, e, r, m, link, meelde) });
+  }
+  // Enne salvestus, siis kirjad: link peab töötama hetkel, kui kiri kohale jõuab.
+  await ctx.repo.salvestaRegid(paarid.map((p) => p.r));
+  const { ok, vead } = await saadaRegidele(ctx, paarid);
+  logi(ctx, e, `${meelde ? "Tuletas meelde" : "Saatis kutsed"}: ${ok}${vead.length ? `, ebaõnnestus ${vead.length}` : ""}`);
+  await ctx.repo.salvestaEtapp(e);
+  return {
+    ...(await hOsalejad(ctx, { id })), ...(await hEtapp(ctx, { id })),
+    teade: `Kirju saadeti: ${ok}.` +
+      (vead.length ? ` Ebaõnnestus: ${vead.length} (${vead[0].kiri.viga}). Neile saad lingi kopeerida ja saata SMS-iga.` : "") +
+      (koik.length > KORRAGA ? ` Ootab veel: ${koik.length - KORRAGA}, saada homme.` : ""),
+    saadetud: ok, ebaonnestus: vead.length,
+  };
+}
+
+// Haldur kopeerib isikliku lingi, et saata see SMS-i või Messengeriga.
+async function hLink(ctx, { regId }) {
+  const r = await ctx.repo.registreering(regId);
+  if (!r) throw new Viga("Osalejat ei leitud.", 404);
+  const e = await laeEtapp(ctx, r.etappId);
+  const link = await lisaLink(ctx, r);
+  await ctx.repo.salvestaReg(r);
+  logi(ctx, e, `Kopeeris isikliku lingi: ${r.nimi}`);
+  await ctx.repo.salvestaEtapp(e);
+  return { link };
+}
+
+async function hSaadaUuesti(ctx, { regId }) {
+  const r = await ctx.repo.registreering(regId);
+  if (!r) throw new Viga("Osalejat ei leitud.", 404);
+  if (!r.email) throw new Viga(`${r.nimi}: e-posti pole. Lisa aadress või kopeeri link.`);
+  const e = await laeEtapp(ctx, r.etappId);
+  const link = await lisaLink(ctx, r);
+  await ctx.repo.salvestaReg(r);
+  const m = r.olek === "kutsutud" ? (await ctx.repo.mangijad()).find((x) => x.id === r.mangijaId) : null;
+  if (m && !m.kutsed) throw new Viga(`${r.nimi} ei soovi kutseid.`);
+  const { ok } = await saadaRegidele(ctx, [{ r, kiri: r.olek === "kutsutud" ? kutseKiri(ctx, e, r, m, link) : linkKiri(e, r, link) }]);
+  if (!ok) throw new Viga(`Kiri ei läinud teele: ${r.kiri.viga}`, 502);
+  return { ...(await hOsalejad(ctx, { id: e.id })), teade: `Kiri saadeti: ${r.nimi}.` };
 }
 
 async function hEemalda(ctx, { regId }) {
@@ -669,14 +982,14 @@ async function hAvalda(ctx, { id }) {
   e.muudetud = false;
   logi(ctx, e, esimest ? "Avaldas loosi ja ajakava" : "Avaldas muudatused");
   await ctx.repo.salvestaEtapp(e);
-  let saadetud = 0;
+  const paarid = [];
   for (const r of await ctx.repo.registreeringud(e.id)) {
     if (r.olek !== "osaleja" || !r.email) continue;
     const read = mangijaMangud(e.avalik, r.nimi)
       .map((m) => `  ${m.kell} · ${m.valjak} · ${m.nimi}: vastane ${m.vastane}`)
       .join("\n");
     const grupp = (e.avalik.loos.grupid || []).find((g) => g.mangijad.includes(r.nimi));
-    await ctx.saada({
+    paarid.push({ r, kiri: {
       kellele: r.email,
       teema: esimest ? `Loos ja ajakava: ${e.nimi}` : `Ajakava muutus: ${e.nimi}`,
       tekst:
@@ -684,10 +997,13 @@ async function hAvalda(ctx, { id }) {
         (grupp ? `Oled grupis ${grupp.id}: ${grupp.mangijad.join(", ")}.\n` : "") +
         `\nSinu mängud:\n${read || "  ajad selguvad tabeli edenedes"}\n\n` +
         `Loos, ajakava ja kalendrifail on sinu isiklikul lehel (link registreerimise kirjas).${allkiri(e)}`,
-    });
-    saadetud++;
+    } });
   }
-  return { ...(await vasta(ctx, e)), teade: `Avaldatud. Kirju saadeti: ${saadetud}.` };
+  const { ok, vead } = await saadaRegidele(ctx, paarid);
+  return {
+    ...(await vasta(ctx, e)),
+    teade: `Avaldatud. Kirju saadeti: ${ok}.${vead.length ? ` Ebaõnnestus: ${vead.map((r) => r.nimi).join(", ")}.` : ""}`,
+  };
 }
 
 // ---------- tulemused ----------
@@ -817,7 +1133,9 @@ export const TOIMINGUD = {
   etapp: [etapp, 0],
   registreeru: [registreeru, 0],
   minu: [minu, 0],
+  vasta: [vastaKutsele, 0],
   loobu: [loobu, 0],
+  lahku: [lahku, 0],
   "kustuta-andmed": [kustutaAndmed, 0],
   "uus-link": [uusLink, 0],
   "h-etapid": [hEtapid, 1],
@@ -829,6 +1147,13 @@ export const TOIMINGUD = {
   "h-lisa-osaleja": [hLisaOsaleja, 2],
   "h-muuda-osaleja": [hMuudaOsaleja, 2],
   "h-eemalda": [hEemalda, 2],
+  "h-mangijad": [hMangijad, 1],
+  "h-salvesta-mangija": [hSalvestaMangija, 2],
+  "h-impordi-mangijad": [hImpordiMangijad, 2],
+  "h-kustuta-mangija": [hKustutaMangija, 2],
+  "h-kutsu": [hKutsu, 2],
+  "h-link": [hLink, 2],
+  "h-saada-uuesti": [hSaadaUuesti, 2],
   "h-loosi": [hLoosi, 2],
   "h-tuhista-loos": [hTuhistaLoos, 2],
   "h-vaheta": [hVaheta, 2],

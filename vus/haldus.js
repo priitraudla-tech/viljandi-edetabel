@@ -1,8 +1,10 @@
 // Korraldaja töölaud: etapid, osalejad, loos ja ajakava.
 
 import { kutsu, edetabel, BAAS } from "./pood.js";
-import { FORMAADID, vaikeFormaat, kell, osalised } from "./core.js";
+import { FORMAADID, vaikeFormaat, kell, osalised, norm } from "./core.js";
 import { juhuslik } from "./teenus.js";
+import { lahimNimi } from "./nimed.js";
+import { mangijadLeht } from "./mangijadLeht.js";
 import {
   $, el, asenda, OLEK, REG_OLEK, margis, teade, demoRiba, kuvaLoos, kuvaKahvel, kuvaAjakava, loosiLegend, laadimine, vigaKasti,
   kuupaevTekst, saabMuuta as rolliga,
@@ -62,6 +64,7 @@ async function nimekiri() {
   asenda(vaade, 
     el("div", { class: "vus-nupurida" },
       kuiMuuta(el("button", { class: "vus-btn", type: "button", text: "Uus etapp", onclick: () => seadeVorm(null) })),
+      el("button", { class: "vus-btn ghost", type: "button", text: "Mängijate nimekiri", onclick: mangijad }),
       el("a", { class: "vus-btn ghost", href: `${BAAS}/vus/`, text: "Avalik leht" })),
     etapid.length
       ? el("div", { class: "vus-cards" }, etapid.map((e) =>
@@ -70,10 +73,13 @@ async function nimekiri() {
             e.muudetud && e.avalik ? margis("Avaldamata muudatused", "hoiatus") : null),
           el("h3", { text: e.nimi }),
           el("p", { text: `${kuupaevTekst(e.kuupaev)} · ${e.koht || ""}` }),
-          el("p", { class: "muted", text: `Osalejaid ${e.loendus.osalejaid}${e.max ? ` / ${e.max}` : ""} · kinnitamata ${e.loendus.kinnitamata}` }))))
+          el("p", { class: "muted", text: `Osalejaid ${e.loendus.osalejaid}${e.max ? ` / ${e.max}` : ""} · vastamata ${e.loendus.kutsutud + e.loendus.kinnitamata}` }),
+          e.loendus.kontroll ? margis(`Kinnita: ${e.loendus.kontroll}`, "hoiatus") : null)))
       : el("p", { class: "muted", text: "Etappe veel pole. Alusta nupust „Uus etapp“." }),
   );
 }
+
+const mangijad = () => mangijadLeht(vaade, { toiming, saabMuuta, tagasi: nimekiri });
 
 // ---------- etapi vaade ----------
 
@@ -81,9 +87,10 @@ async function ava(id, tab) {
   const params = new URLSearchParams(location.search);
   params.set("e", id);
   history.replaceState(null, "", `${location.pathname}?${params}`);
-  const [{ etapp }, { osalejad }] = await Promise.all([toiming("h-etapp", { id }), toiming("h-osalejad", { id })]);
+  const [{ etapp }, { osalejad, kutsed }] = await Promise.all([toiming("h-etapp", { id }), toiming("h-osalejad", { id })]);
   olek.etapp = etapp;
   olek.osalejad = osalejad;
+  olek.kutsed = kutsed;
   if (tab) olek.tab = tab;
   kuvaEtapp();
 }
@@ -93,6 +100,7 @@ function uuenda(v) {
   olek.valitud = null;
   if (v.etapp) olek.etapp = v.etapp;
   if (v.osalejad) olek.osalejad = v.osalejad;
+  if (v.kutsed) olek.kutsed = v.kutsed;
   kuvaEtapp();
 }
 
@@ -154,35 +162,116 @@ function kuvaEtapp() {
 
 // ---------- osalejad ----------
 
+// Kutsed mängijate nimekirja järgi: esimene kutse ja meeldetuletus vastamata jätnutele.
+function kutseteKaart(e, k, status) {
+  const saada = (tekst, kellele, arv, liik, kusimus) => el("button", {
+    class: `vus-btn ${liik}`, type: "button", text: `${tekst} (${arv})`, disabled: !arv || e.olek !== "avatud",
+    onclick: async (ev) => {
+      if (!confirm(kusimus)) return;
+      ev.target.disabled = true;
+      teade(status, "Saadan kirju…");
+      const v = await toiming("h-kutsu", { id: e.id, kellele }, status).catch(() => null);
+      if (!v) { ev.target.disabled = false; return; }
+      uuenda(v);
+      teade($(".vus-tegevus .admin-status"), v.teade, v.ebaonnestus ? "error" : "ok");
+    },
+  });
+  return el("section", { class: "vus-card", style: "margin-bottom:14px" },
+    el("h3", { text: "Kutsed" }),
+    el("p", { class: "muted small", text: `Mängijate nimekirjas on e-postiga ${k.nimekirjas}. Kutsumata ${k.uusi}, kutsutud ja vastamata ${k.vastamata}.` +
+      (e.olek === "avatud" ? "" : " Kutsuda saab siis, kui registreerimine on avatud.") }),
+    el("div", { class: "vus-nupurida" },
+      saada("Saada kutsed", "uued", k.uusi, "", `Saadan kutse ${k.uusi} mängijale. Jätkan?`),
+      saada("Tuleta meelde", "vastamata", k.vastamata, "ghost", `Saadan meeldetuletuse ${k.vastamata} mängijale, kes pole vastanud. Jätkan?`),
+      el("button", { class: "vus-btn ghost", type: "button", text: "Mängijate nimekiri", onclick: mangijad })));
+}
+
+function muutmisaken(r, e, muuda, nimed) {
+  const dlg = el("dialog", { class: "vus-dialog", "aria-label": `Muuda: ${r.nimi}` });
+  const nimi = el("input", { value: r.nimi, list: "h-nimed", required: true, maxlength: "60" });
+  const email = el("input", { type: "email", value: r.email || "", maxlength: "120" });
+  const telefon = el("input", { type: "tel", value: r.telefon || "", maxlength: "30" });
+  const l = lahimNimi(r.nimi, nimed);
+  const status = el("p", { class: "admin-status", role: "status" });
+  const f = el("form", { class: "vus-vorm" },
+    el("label", { class: "admin-field" }, "Nimi", nimi),
+    l ? el("button", { class: "vus-btn ghost small", type: "button", text: `Edetabelis: ${l}`, onclick: () => { nimi.value = l; } }) : null,
+    el("label", { class: "admin-field" }, "E-post", email),
+    el("label", { class: "admin-field" }, "Telefon", telefon),
+    el("p", { class: "muted small", text: "Uue e-posti korral lakkavad vanad lingid töötamast." + (e.loos ? " Loosis ja tulemustes vahetub nimi kohe, asetus ei muutu." : "") }),
+    el("div", { class: "vus-nupurida" },
+      el("button", { class: "vus-btn", type: "submit", text: "Salvesta" }),
+      el("button", { class: "vus-btn ghost", type: "button", text: "Loobu", onclick: () => dlg.close() })),
+    status);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await muuda(r, { nimi: nimi.value, email: email.value, telefon: telefon.value }, status);
+      dlg.close();
+    } catch (err) { /* viga on aknas kirjas */ }
+  });
+  dlg.append(el("div", { class: "vus-dialog-head" }, el("h2", { text: "Muuda osalejat" })), f);
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 async function osalejadVaade(sisu) {
   const e = olek.etapp;
+  const { nimed } = await edetabel();
+  const edetabelis = new Set(nimed.map(norm));
   const status = el("p", { class: "admin-status", role: "status" });
-  const muuda = async (r, andmed) => uuenda(await toiming("h-muuda-osaleja", { regId: r.id, ...andmed }, status));
-  const read = olek.osalejad.map((r, i) => {
+  const muuda = async (r, andmed, kuhu = status) => uuenda(await toiming("h-muuda-osaleja", { regId: r.id, ...andmed }, kuhu));
+  const kopeeri = async (r) => {
+    const { link } = await toiming("h-link", { regId: r.id }, status);
+    try { await navigator.clipboard.writeText(link); teade(status, `${r.nimi}: isiklik link on lõikelaual. Saada see SMS-i või Messengeriga.`, "ok"); }
+    catch (err) { prompt(`${r.nimi}, isiklik link:`, link); }
+  };
+  const saadaUuesti = async (r) => {
+    const v = await toiming("h-saada-uuesti", { regId: r.id }, status);
+    uuenda(v);
+    teade($(".vus-tegevus .admin-status"), v.teade, "ok");
+  };
+  const kinnita = (r) => {
+    if (r.olek === "kontroll" && r.email && !confirm(`${r.nimi}: selle nimega mängija on nimekirjas teise e-postiga või juba osaleja.\n\nKas see on sama inimene? Kinnitamisel saab ta kirja aadressile ${r.email}.`)) return;
+    const nimekirja = r.olek === "kontroll" && confirm(`Kas kasutan aadressi ${r.email} ka edaspidi kutsete jaoks?\n\nOK = uuenda mängijate nimekirja, Loobu = ainult see etapp.`);
+    muuda(r, { olek: "osaleja", nimekirja });
+  };
+  const nupp = (tekst, tegu, liik = "ghost") => el("button", { class: `vus-btn ${liik} small`, type: "button", text: tekst, onclick: tegu });
+
+  const jarjekord = { kontroll: 0, osaleja: 1, kinnitamata: 2, kutsutud: 3, loobunud: 4 };
+  let nr = 0;
+  const read = olek.osalejad.slice().sort((a, b) => jarjekord[a.olek] - jarjekord[b.olek]).map((r) => {
     const valik = el("select", { "aria-label": `${r.nimi} olek`, onchange: (ev) => muuda(r, { olek: ev.target.value }) },
-      ["osaleja", "loobunud", ...(r.olek === "kinnitamata" ? ["kinnitamata"] : [])].map((o) =>
-        el("option", { value: o, text: REG_OLEK[o], selected: o === r.olek })));
+      ["osaleja", "loobunud"].map((o) => el("option", { value: o, text: REG_OLEK[o], selected: o === r.olek })));
+    const lahtine = ["kinnitamata", "kontroll", "kutsutud"].includes(r.olek);
+    const l = r.olek !== "loobunud" && lahimNimi(r.nimi, nimed);
     return el("tr", { class: r.olek === "loobunud" ? "loobunud" : "" },
-      el("td", { class: "num", text: String(i + 1) }),
-      el("td", {}, el("b", { text: r.nimi }), r.lisasKorraldaja ? el("span", { class: "muted small", text: " (lisas korraldaja)" }) : null),
-      el("td", {}, r.olek === "kinnitamata" ? margis("Kinnitamata", "hoiatus") : saabMuuta ? valik : REG_OLEK[r.olek] || r.olek),
-      el("td", {}, el("input", {
+      el("td", { class: "num", text: r.olek === "osaleja" ? String(++nr) : "" }),
+      el("td", {}, el("b", { text: r.nimi }), r.lisasKorraldaja ? el("span", { class: "muted small", text: " (lisas korraldaja)" }) : null,
+        l ? el("div", { class: "small" }, margis(`Edetabelis: ${l}?`, "hoiatus"))
+          : !edetabelis.has(norm(r.nimi)) && r.olek !== "loobunud" ? el("div", { class: "muted small", text: "pole edetabelis, loosis viimaste seas" }) : null),
+      el("td", {}, lahtine ? margis(REG_OLEK[r.olek], r.olek === "kutsutud" ? "" : "hoiatus") : saabMuuta ? valik : REG_OLEK[r.olek] || r.olek,
+        lahtine && saabMuuta ? el("div", { style: "margin-top:6px" }, nupp(r.olek === "kutsutud" ? "Märgi: tuleb" : "Kinnita", () => kinnita(r))) : null),
+      el("td", {}, r.olek === "osaleja" ? el("input", {
         type: "checkbox", checked: !!r.makstud, "aria-label": `${r.nimi} makstud`, disabled: !saabMuuta,
         onchange: (ev) => muuda(r, { makstud: ev.target.checked }),
-      })),
-      el("td", {}, r.email ? el("a", { href: `mailto:${r.email}`, text: r.email }) : el("span", { class: "muted", text: "—" })),
-      el("td", { text: r.telefon || "" }),
+      }) : null),
+      el("td", {}, r.email ? el("a", { href: `mailto:${r.email}`, text: r.email }) : el("span", { class: "muted", text: "—" }),
+        r.kiri && !r.kiri.ok ? el("div", { class: "small vus-kirjaviga", text: `Kiri ei läinud: ${r.kiri.viga}` }) : null),
+      el("td", {}, r.telefon ? el("a", { href: `tel:${r.telefon.replace(/[^+\d]/g, "")}`, text: r.telefon }) : null),
       el("td", { text: [r.varaseim ? `alates ${r.varaseim}` : "", r.markus].filter(Boolean).join(" · ") }),
-      el("td", {}, kuiMuuta(el("button", {
-        class: "vus-btn ohtlik small", type: "button", text: "Eemalda",
-        onclick: async () => {
-          if (!confirm(`Eemaldada ${r.nimi} nimekirjast jäädavalt?`)) return;
-          uuenda(await toiming("h-eemalda", { regId: r.id }, status));
-        },
-      }))));
+      el("td", {}, saabMuuta ? el("details", { class: "vus-rea-menuu" }, el("summary", { "aria-label": `${r.nimi} tegevused`, text: "Tegevused" }),
+        el("div", {},
+          nupp("Muuda andmeid", () => muutmisaken(r, e, muuda, nimed)),
+          nupp("Kopeeri link", () => kopeeri(r)),
+          r.email ? nupp("Saada kiri uuesti", () => saadaUuesti(r)) : null,
+          nupp("Eemalda", async () => {
+            if (!confirm(`Eemaldada ${r.nimi} nimekirjast jäädavalt?`)) return;
+            uuenda({ ...(await toiming("h-eemalda", { regId: r.id }, status)) });
+          }, "ohtlik"))) : null));
   });
 
-  const { nimed } = await edetabel();
   const uusNimi = el("input", { list: "h-nimed", required: true, placeholder: "Ees- ja perekonnanimi" });
   const uusEmail = el("input", { type: "email", placeholder: "valikuline" });
   const uusTel = el("input", { type: "tel", placeholder: "valikuline" });
@@ -191,15 +280,21 @@ async function osalejadVaade(sisu) {
     el("label", { class: "admin-field" }, "Lisa osaleja (telefoni teel registreerunu)", uusNimi),
     el("label", { class: "admin-field" }, "E-post", uusEmail),
     el("label", { class: "admin-field" }, "Telefon", uusTel),
-    el("button", { class: "vus-btn", type: "submit", text: "Lisa" }));
+    el("button", { class: "vus-btn", type: "submit", text: "Lisa" }),
+    el("p", { class: "muted small", style: "flex-basis:100%;margin:0", text: "Kui mängija on nimekirjas, tulevad e-post ja telefon sealt ise ja ta saab kirja." }));
   lisa.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    uuenda(await toiming("h-lisa-osaleja", { id: e.id, nimi: uusNimi.value, email: uusEmail.value, telefon: uusTel.value }, status));
+    await toiming("h-lisa-osaleja", { id: e.id, nimi: uusNimi.value, email: uusEmail.value, telefon: uusTel.value }, status);
+    await ava(e.id);
   });
 
   const aadressid = olek.osalejad.filter((r) => r.olek === "osaleja" && r.email).map((r) => r.email);
-  asenda(sisu, 
+  const kirjavigu = olek.osalejad.filter((r) => r.kiri && !r.kiri.ok && r.olek !== "loobunud").length;
+  asenda(sisu,
+    saabMuuta && !e.loos && olek.kutsed ? kutseteKaart(e, olek.kutsed, status) : null,
+    kirjavigu ? el("p", { class: "vus-hoiatus", text: `Kiri ei läinud teele: ${kirjavigu}. Ava rea „Tegevused“: saada uuesti või kopeeri link ja saada see SMS-iga.` }) : null,
     saabMuuta && e.loos && !e.avalik ? el("p", { class: "vus-hoiatus", text: "Loos on tehtud. Pärast osalejate muutmist loosi uuesti." }) : null,
+    status,
     el("div", { class: "table-wrap" }, el("table", { class: "vus-tabel" },
       el("thead", {}, el("tr", {}, ["#", "Nimi", "Olek", "Makstud", "E-post", "Telefon", "Märkus", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, read.length ? read : el("tr", {}, el("td", { colspan: "8", class: "muted", text: "Registreerunuid pole." }))))),
@@ -211,7 +306,7 @@ async function osalejadVaade(sisu) {
           catch (err) { prompt("Kopeeri:", aadressid.join(", ")); }
         },
       })),
-    kuiMuuta(lisa), status);
+    kuiMuuta(lisa));
 }
 
 // ---------- reeglid, valik ja lohistamine ----------

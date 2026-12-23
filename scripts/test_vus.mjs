@@ -5,6 +5,7 @@
 import { DatabaseSync } from "node:sqlite";
 import * as core from "../vus/core.js";
 import { kaivita, tallinnaAeg, rasi } from "../vus/teenus.js";
+import { lahimNimi, sarnane, loeMangijad } from "../vus/nimed.js";
 import { onRequest } from "../functions/api/vus/[[path]].js";
 
 let ok = 0, vigu = 0;
@@ -54,7 +55,7 @@ console.log("core: asetus ja loos");
 // ---------- teenus mälus ----------
 
 function malurepo() {
-  const d = { etapid: {}, regs: {} };
+  const d = { etapid: {}, regs: {}, mangijad: {} };
   const k = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
   return {
     d,
@@ -64,7 +65,11 @@ function malurepo() {
     kustutaEtapp: async (id) => { delete d.etapid[id]; },
     registreeringud: async (id) => Object.values(d.regs).filter((r) => r.etappId === id).map(k),
     registreering: async (id) => k(d.regs[id]) || null,
-    registreeringRasiga: async (h) => k(Object.values(d.regs).find((r) => r.tokenRasi === h)) || null,
+    registreeringRasiga: async (h) => k(Object.values(d.regs).find((r) => r.tokenRasi === h || r.vanadRasid?.includes(h))) || null,
+    salvestaRegid: async (list) => { for (const r of list) d.regs[r.id] = k(r); },
+    mangijad: async () => Object.values(d.mangijad).map(k),
+    salvestaMangijad: async (list) => { for (const m of list) d.mangijad[m.id] = k(m); },
+    kustutaMangija: async (id) => { delete d.mangijad[id]; },
     salvestaReg: async (r) => { d.regs[r.id] = k(r); },
     kustutaReg: async (id) => { delete d.regs[id]; },
   };
@@ -104,7 +109,7 @@ console.log("teenus: registreerimise voog");
   await eeldaViga(() => v("h-olek", { id: e.id, olek: "suletud" }), "vaataja ei saa muuta");
   const topelt = await m("registreeru", { etappId: e.id, nimi: "Mari Maasikas", email: "P0@x.ee", noustun: true });
   kontroll((await ctx.repo.registreeringud(e.id)).length === 4 && topelt.link, "sama e-post uuesti → uus link, uut kirjet ei teki");
-  await eeldaViga(() => m("minu", { t: linkid[0] }), "vana link kehtetu pärast uut");
+  kontroll((await m("minu", { t: linkid[0] })).reg.nimi === "Mari Maasikas", "varem saadetud link töötab ka pärast uut");
   await h("h-olek", { id: e.id, olek: "suletud" });
   await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Hilja Tulija", email: "h@x.ee", noustun: true }), "suletud etapile ei saa");
   const lo = await h("h-loosi", { id: e.id, edetabel: ["Kati Karu"], seeme: "a" });
@@ -445,10 +450,184 @@ console.log("API: Pages Function + SQLite");
   kontroll((await rida()).token_rasi === (await rasi(t)), "andmebaasis on ainult lingi räsi");
   kontroll((await kutsu("registreeru", { etappId: "2099-02-02", nimi: "x", email: "y" }, P)).status === 400, "vigane sisend → 400");
   const pikk = await onRequest({
-    request: new Request("https://vus.test/api/vus/registreeru", { method: "POST", body: "x".repeat(30000) }),
+    request: new Request("https://vus.test/api/vus/registreeru", { method: "POST", body: "x".repeat(70000) }),
     env, params: { path: ["registreeru"] },
   });
   kontroll(pikk.status === 413, "liiga suur päring → 413");
+}
+
+console.log("Nimed ja nimekirja lugemine");
+{
+  const et = ["Märt Kask", "Heimar Mirka", "Eneli Pihl", "Priit Pihl"];
+  kontroll(lahimNimi("Mart Kask", et) === "Märt Kask" && lahimNimi("Kask Märt", et) === "Märt Kask", "Mart / Kask Märt → Märt Kask");
+  kontroll(lahimNimi("Märt Kask", et) === null && lahimNimi("Jaan Tamm", et) === null, "täpne nimi ja võõras nimi: ettepanekut pole");
+  kontroll(!sarnane("Eneli Pihl", "Priit Pihl") && sarnane("Mart Kask", "Märt Kask"), "pereliikmed on eri inimesed");
+  const { mangijad, vead } = loeMangijad([
+    "Nimi\tE-post\tTelefon", "Märt Kask; Mart@X.ee; 555 1234", "Eneli Pihl\teneli@x.ee\t+372 5551235", "3. Jaan Tamm",
+    "A Bee <a@x.ee>, C Dee <c@x.ee>", "\"Tamm, Kati\" <k@x.ee>", "ainult@x.ee",
+  ].join("\n"));
+  kontroll(JSON.stringify(mangijad.map((m) => [m.nimi, m.email, m.telefon])) === JSON.stringify([
+    ["Märt Kask", "mart@x.ee", "555 1234"], ["Eneli Pihl", "eneli@x.ee", "+372 5551235"], ["Jaan Tamm", "", ""],
+    ["A Bee", "a@x.ee", ""], ["C Dee", "c@x.ee", ""], ["Tamm Kati", "k@x.ee", ""],
+  ]) && vead.join() === "ainult@x.ee", `loeb Exceli, meiliprogrammi ja käsitsi read (${JSON.stringify(mangijad)} ${vead})`);
+}
+
+console.log("Kutsed ja mängijate nimekiri");
+{
+  let kirjad = [], katki = new Set();
+  const ctx = {
+    repo: malurepo(), base: "https://x", nyyd: () => tallinnaAeg(), testreziim: false,
+    saada: async (k) => { if (katki.has(k.kellele)) return { viga: "Resend 422" }; kirjad.push(k); return {}; },
+  };
+  const h = (t, a) => kaivita(ctx, t, a, "haldur");
+  const m = (t, a) => kaivita(ctx, t, a, null);
+  const votmed = () => Object.fromEntries(kirjad.map((k) => [k.kellele, k.link?.split("t=")[1]]));
+  const reg = (nimi) => Object.values(ctx.repo.d.regs).filter((r) => r.nimi === nimi);
+  const vananda = () => Object.values(ctx.repo.d.regs).forEach((r) => { if (r.kiri) r.kiri.aeg = "2020-01-01T00:00:00Z"; });
+  await eeldaViga(() => kaivita(ctx, "h-impordi-mangijad", { mangijad: [] }, "vaataja"), "vaataja nimekirja ei muuda");
+  await eeldaViga(() => m("h-mangijad"), "avalik külastaja nimekirja ei näe");
+  const imp = await h("h-impordi-mangijad", { mangijad: [
+    { nimi: "Märt Kask", email: "mart@x.ee", telefon: "5551" }, { nimi: "Eneli Pihl", email: "pere@x.ee" }, { nimi: "Priit Pihl", email: "pere@x.ee" },
+    { nimi: "Ilma Meilita" }, { nimi: "Katki Aadress", email: "katki@x.ee" }, { nimi: "Vale", email: "pole-meil" },
+  ] });
+  kontroll(imp.mangijad.length === 5 && /Vahele jäi: Vale/.test(imp.teade) && !JSON.stringify(imp).includes("lahku"), `import (${imp.teade})`);
+  const { etapp: e } = await h("h-salvesta-etapp", { nimi: "13. etapp", kuupaev: "2099-01-10", koht: "Kaalu 2", max: 6, valjakud: "V1\nV2", tahtaeg: "2099-01-08T20:00" });
+  await eeldaViga(() => h("h-kutsu", { id: e.id, kellele: "uued" }), "mustandi kohta kutseid ei saada");
+  await h("h-olek", { id: e.id, olek: "avatud" });
+  katki.add("katki@x.ee");
+  const k1 = await h("h-kutsu", { id: e.id, kellele: "uued" });
+  kontroll(k1.saadetud === 3 && k1.ebaonnestus === 1 && k1.etapp.loendus.kutsutud === 4, `kutsed: 3 teel, 1 ebaõnnestus (${k1.teade})`);
+  kontroll(reg("Katki Aadress")[0].kiri.ok === false, "haldur näeb, kelle kiri ei läinud");
+  kontroll(/lahku=/.test(kirjad[0].tekst) && /Vasta hiljemalt/.test(kirjad[0].tekst), "kutses on tähtaeg ja lahkumise link");
+  await eeldaViga(() => h("h-kutsu", { id: e.id, kellele: "uued" }), "teist korda samadele ei saada");
+  const mart = votmed()["mart@x.ee"];
+  const vaade = await m("minu", { t: mart });
+  kontroll(vaade.reg.olek === "kutsutud" && vaade.saabTulla && !(await m("etapp", { id: e.id })).etapp.osalejad.length, "lingi avamine üksi ei registreeri");
+  await m("vasta", { t: mart, tulen: true, varaseim: "11:00" });
+  kontroll((await m("etapp", { id: e.id })).etapp.osalejad.join() === "Märt Kask" && reg("Märt Kask")[0].varaseim === "11:00", "„Tulen“ → osaleja õige nimega");
+  const [eneli, priit] = kirjad.filter((k) => k.kellele === "pere@x.ee").map((k) => k.link.split("t=")[1]);
+  kontroll((await m("minu", { t: eneli })).reg.nimi === "Eneli Pihl" && (await m("minu", { t: priit })).reg.nimi === "Priit Pihl", "sama e-postiga pereliikmetel on eri lingid");
+  await m("vasta", { t: priit, tulen: false });
+  kontroll((await m("minu", { t: priit })).reg.olek === "loobunud" && (await m("minu", { t: priit })).saabTulla, "„Ei tule“, hiljem saab meelt muuta");
+  const vara = await h("h-kutsu", { id: e.id, kellele: "vastamata" });
+  kontroll(vara.saadetud === 0 && vara.ebaonnestus === 1, "tunni jooksul meelde ei tuletata, ebaõnnestunud kirja proovitakse uuesti");
+  vananda(); kirjad = [];
+  await h("h-kutsu", { id: e.id, kellele: "vastamata" });
+  kontroll(kirjad.length === 1 && /^Meeldetuletus/.test(kirjad[0].teema) && kirjad[0].kellele === "pere@x.ee", "meeldetuletus ainult vastamata jätnule");
+  kontroll((await m("minu", { t: eneli })).reg.nimi === "Eneli Pihl", "esimese kutse link kehtib edasi");
+
+  // Kadunud kutse: ainult e-post
+  vananda(); kirjad = [];
+  const uus = await m("uus-link", { etappId: e.id, email: "MART@x.ee" });
+  const pole = await m("uus-link", { etappId: e.id, email: "keegi@x.ee" });
+  kontroll(kirjad.length === 1 && uus.teade === pole.teade && !uus.link, "ainult e-postiga uus link; võõras aadress annab sama vastuse");
+  await m("uus-link", { etappId: e.id, email: "mart@x.ee" });
+  kontroll(kirjad.length === 1, "kahe minuti jooksul teist kirja ei saada");
+  await h("h-salvesta-mangija", { nimi: "Hiline Lisatu", email: "hiline@x.ee", kutsed: true });
+  await m("uus-link", { etappId: e.id, email: "hiline@x.ee" });
+  kontroll(reg("Hiline Lisatu")[0]?.olek === "kutsutud", "nimekirjas olija saab kutse ka ise e-postiga küsides");
+
+  // Vorm: kirjaviga, võõras aadress, topelt
+  kirjad = [];
+  await m("registreeru", { etappId: e.id, nimi: "Mart Kask", email: "mart@x.ee", noustun: true });
+  kontroll(reg("Mart Kask").length === 0 && reg("Märt Kask").length === 1, "Mart Kask sama e-postiga → Märt Kask, topeltkirjet pole");
+  await eeldaViga(() => m("registreeru", { etappId: e.id, nimi: "Märt Kask", email: "teine@x.ee", noustun: true }), "sama nimi teise e-postiga, kui ta on juba kirjas");
+  await m("registreeru", { etappId: e.id, nimi: "Eneli Pihl", email: "eneli.uus@x.ee", noustun: true, kutsed: true });
+  const en = votmed()["eneli.uus@x.ee"];
+  kontroll((await m("minu", { t: en })).reg.olek === "kontroll", "nimekirja nimi teise e-postiga → ootab haldurit");
+  await m("loobu", { t: en });
+  await m("vasta", { t: en, tulen: true });
+  kontroll((await m("minu", { t: en })).reg.olek === "kontroll", "loobumine ja tagasitulek halduri kontrolli ei väldi");
+  const enReg = reg("Eneli Pihl").find((r) => r.email === "eneli.uus@x.ee");
+  const kinn = await h("h-muuda-osaleja", { regId: enReg.id, olek: "osaleja", nimekirja: true });
+  kontroll(kinn.osalejad.filter((r) => r.nimi === "Eneli Pihl").length === 1 && kinn.etapp.loendus.osalejaid === 2, "haldur kinnitab, vana kutse kaob");
+  kontroll((await h("h-mangijad")).mangijad.find((x) => x.nimi === "Eneli Pihl").email === "eneli.uus@x.ee", "nimekirjas on uus aadress");
+  kontroll(kirjad.at(-1).teema.startsWith("Oled kirjas") && kirjad.at(-1).link, "mängija saab kinnituse kohta kirja");
+  await m("registreeru", { etappId: e.id, nimi: "Uus Tulija", email: "uus@x.ee", noustun: true, kutsed: true });
+  kontroll(!(await h("h-mangijad")).mangijad.some((x) => x.nimi === "Uus Tulija"), "kinnitamata aadress nimekirja ei lähe");
+  await m("minu", { t: votmed()["uus@x.ee"] });
+  kontroll((await h("h-mangijad")).mangijad.some((x) => x.nimi === "Uus Tulija" && x.kutsed), "linnukesega uus mängija läheb nimekirja");
+  katki.add("tork@x.ee");
+  const tork = await m("registreeru", { etappId: e.id, nimi: "Tõrke Saaja", email: "tork@x.ee", noustun: true });
+  kontroll(tork.kiri === false && /ebaõnnestus/.test(tork.teade) && !tork.link, "kirja tõrkest saab mängija teada, link ei leki");
+
+  // Halduri varuvariandid
+  const { link } = await h("h-link", { regId: reg("Katki Aadress")[0].id });
+  await m("vasta", { t: link.split("t=")[1], tulen: true });
+  kontroll(reg("Katki Aadress")[0].olek === "osaleja", "kopeeritud link töötab ilma meilita");
+  await eeldaViga(() => h("h-saada-uuesti", { regId: reg("Katki Aadress")[0].id }), "uuesti saatmise viga jõuab haldurini");
+  const lisa = await h("h-lisa-osaleja", { id: e.id, nimi: "Priit Pihl" });
+  kontroll(lisa.osalejad.filter((r) => r.nimi === "Priit Pihl").length === 1 && lisa.osalejad.find((r) => r.nimi === "Priit Pihl").email === "pere@x.ee", "telefoniga lisatu: sama kirje, e-post nimekirjast");
+
+  // Nime parandus pärast loosi
+  await h("h-olek", { id: e.id, olek: "suletud" });
+  await h("h-loosi", { id: e.id, edetabel: [], seeme: "n" });
+  await h("h-avalda", { id: e.id });
+  const parand = await h("h-muuda-osaleja", { regId: reg("Uus Tulija")[0].id, nimi: "Uus Tulijas" });
+  const avalik = JSON.stringify((await m("etapp", { id: e.id })).etapp);
+  kontroll(avalik.includes("Uus Tulijas") && !avalik.includes('"Uus Tulija"') && !parand.etapp.reeglid.vead.length, "nime parandus jõuab loosi ja avalikku ajakavasse");
+  await eeldaViga(() => h("h-muuda-osaleja", { regId: reg("Uus Tulijas")[0].id, nimi: "Märt Kask" }), "teise osaleja nime ei saa panna");
+  const vanaLink = votmed()["uus@x.ee"];
+  await h("h-muuda-osaleja", { regId: reg("Uus Tulijas")[0].id, email: "oige@x.ee" });
+  await eeldaViga(() => m("minu", { t: vanaLink }), "e-posti parandus tühistab valele aadressile läinud lingi");
+
+  // Lahkumine
+  const voti = Object.values(ctx.repo.d.mangijad).find((x) => x.nimi === "Märt Kask").lahku;
+  await eeldaViga(() => m("lahku", { k: "x".repeat(16) }), "tundmatu lahkumise link");
+  await m("lahku", { k: voti, kustuta: true });
+  await h("h-impordi-mangijad", { mangijad: [{ nimi: "Märt Kask", email: "mart@x.ee" }] });
+  const lahkunud = (await h("h-mangijad")).mangijad.find((x) => x.nimi === "Märt Kask");
+  kontroll(lahkunud.email === null && !lahkunud.kutsed, "lahkunud mängijat import tagasi ei too");
+  await eeldaViga(() => h("h-salvesta-mangija", { ...lahkunud, kutsed: true }), "haldur lahkunule kutseid sisse ei lülita");
+}
+
+console.log("Kutsed: D1 päringud ja Resendi hulgikutse");
+{
+  let paringuid = 0;
+  const alus = d1(new DatabaseSync(":memory:"));
+  const loendur = (st) => ({
+    bind: (...a) => loendur(st.bind(...a)), _exec: st._exec,
+    first: (...a) => { paringuid++; return st.first(...a); }, all: () => { paringuid++; return st.all(); }, run: () => { paringuid++; return st.run(); },
+  });
+  const db = { prepare: (sql) => loendur(alus.prepare(sql)), batch: (list) => { paringuid += list.length; return alus.batch(list); } };
+  const env = { VUS_DB: db, VUS_KASUTAJAD: "Priit Raudla | haldur | haldur-parool-1", VUS_AVALIK: "1", RESEND_API_KEY: "k", VUS_FROM: "VÜS <v@x.ee>" };
+  const kutsu = async (toiming, andmed, paised = {}, envX = env) => {
+    paringuid = 0;
+    const r = await onRequest({
+      request: new Request(`https://vus.test/api/vus/${toiming}`, { method: "POST", headers: { "content-type": "application/json", ...paised }, body: JSON.stringify(andmed || {}) }),
+      env: envX, params: { path: [toiming] },
+    });
+    return { status: r.status, j: await r.json(), kypsis: r.headers.get("set-cookie") };
+  };
+  const parisFetch = globalThis.fetch;
+  let postitusi = 0; const kohal = [];
+  let limiit = false;
+  globalThis.fetch = async (url, o) => {
+    postitusi++;
+    if (limiit) return new Response(JSON.stringify({ name: "daily_quota_exceeded", message: "x" }), { status: 429 });
+    const list = [].concat(JSON.parse(o.body));
+    if (list.some((k) => k.to[0] === "m7@x.ee")) return new Response(JSON.stringify({ message: "Invalid `to`" }), { status: 422 });
+    kohal.push(...list.map((k) => k.to[0]));
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const H = { cookie: (await kutsu("sisene", { parool: "haldur-parool-1" })).kypsis.split(";")[0] };
+    await kutsu("h-impordi-mangijad", { mangijad: Array.from({ length: 60 }, (_, i) => ({ nimi: `Mängija Nr${i}`, email: `m${i}@x.ee` })) }, H);
+    await kutsu("h-salvesta-etapp", { nimi: "Suur etapp", kuupaev: "2099-02-02", valjakud: ["V1"] }, H);
+    await kutsu("h-olek", { id: "2099-02-02", olek: "avatud" }, H);
+    postitusi = 0;
+    const k = await kutsu("h-kutsu", { id: "2099-02-02", kellele: "uued" }, H);
+    kontroll(k.j.saadetud === 59 && k.j.ebaonnestus === 1 && new Set(kohal).size === 59 && kohal.length === 59, `60 kutset, üks vigane aadress: 59 kohal, topelt pole (${k.j.teade})`);
+    kontroll(paringuid + postitusi <= 50, `päringuid ${paringuid} + kirjakutseid ${postitusi} ≤ 50 (tasuta plaan)`);
+    limiit = true;
+    const r = await kutsu("registreeru", { etappId: "2099-02-02", nimi: "Ants Antsu", email: "a@x.ee", noustun: true });
+    kontroll(r.j.kiri === false && !r.j.link, "päevapiir täis: mängija saab teate");
+    const { RESEND_API_KEY: _, ...ilma } = env;
+    const u = await kutsu("uus-link", { etappId: "2099-02-02", email: "m1@x.ee" }, {}, ilma);
+    kontroll(!u.j.link, "ilma Resendita avalik külastaja võõrast linki ekraanil ei näe");
+  } finally {
+    globalThis.fetch = parisFetch;
+  }
 }
 
 console.log("Volitus: tulemuste sisestaja");

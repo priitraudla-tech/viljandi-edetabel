@@ -33,7 +33,9 @@ export const OLEK = {
   avaldatud: "Loos ja ajakava avaldatud",
 };
 export const REG_OLEK = {
-  kinnitamata: "Kinnitamata",
+  kutsutud: "Kutsutud, vastamata",
+  kinnitamata: "E-post kinnitamata",
+  kontroll: "Ootab halduri kinnitust",
   osaleja: "Osaleja",
   loobunud: "Loobunud",
 };

@@ -38,7 +38,7 @@ vahetus logib välja ainult selle inimese. Rolli muutus (näiteks Pihl → `hald
 10 vale katset 15 minuti jooksul samalt IP-lt → 15 min paus.
 
 Kui registreerimine avatakse kõigile, pane `VUS_AVALIK=1`: avalikud lehed lähevad lahti, haldus jääb
-parooli taha.
+parooli taha ja pealehtede menüüsse ilmub „04 Etapid“. Enne seda sea üles kirjade saatmine (Resend).
 
 ### Volitus: tulemuste sisestaja
 
@@ -52,6 +52,48 @@ abiline). Tulemuste lehel → **Sisestajad** → nimi ja kehtivuse lõpp → **L
 - Link näidatakse ainult loomisel. Andmebaasis on ainult võtme SHA-256 räsi. Brauseris jääb volitus
   HttpOnly küpsisesse (`vus_vol`), link ise aadressiribale ei jää.
 - Iga sisestus läheb logisse volitatu nimega.
+
+## Kuidas mängija registreerub
+
+Paroole ega kontosid mängijatel pole. Iga registreeringu juures on isiklik link (`/vus/minu/?t=…`).
+
+| Olukord | Mida mängija teeb | Tulemus |
+|---|---|---|
+| On nimekirjas, sai kutse | avab lingi, vajutab „Tulen“ või „Ei tule“ | kirjas, nimi on kohe edetabeli kujul |
+| On nimekirjas, kutse kadus | kirjutab etapi lehel ainult e-posti | saab uue lingi (ka siis, kui teda polnud veel kutsutud) |
+| Uus mängija | täidab vormi, avab kinnituskirja lingi | kirjas; linnukesega läheb ka nimekirja |
+| Nimekirjas, aga uus e-post | täidab vormi, avab lingi | olek „Ootab halduri kinnitust“ |
+
+- **Nime sidumine:** nimi on võti edetabeliga. Sama e-post ja kuni ühetäheline erinevus nimes (täpitähed ja
+  sõnade järjekord ei loe) → võetakse nimekirja nimekuju. Vorm ja haldus pakuvad lähima edetabeli nime
+  (`nimed.js`). Ühel e-postil võib olla mitu pereliiget, igaühel on oma link.
+- **Lingi avamine kutset ei kinnita,** selleks on nupp: meilifiltrid avavad linke ka ise.
+- Varem saadetud lingid jäävad kehtima (viimased 8). Kui haldur parandab e-posti, vanad lingid tühistuvad.
+
+### Mängijate nimekiri ja kutsed (haldus)
+
+1. **Mängijate nimekiri** → „Lisa mängijaid“ → kleebi Exceli read või meiliprogrammi aadressirida → „Vaata üle“
+   → „Salvesta“. Nimekiri on ainult D1-s (tabel `mangijad`), mitte GitHubis.
+2. Ava etapi registreerimine → „Osalejad“ → **Saada kutsed**. Hiljem **Tuleta meelde** neile, kes pole vastanud
+   (mitte sagedamini kui kord tunnis).
+3. Iga kutse lõpus on lahkumise link. Lahkunut import tagasi ei too ja haldur tema kutseid sisse ei lülita;
+   tagasi tuleb ta ise, registreerumisvormi linnukesega.
+
+Kirjad lähevad Resendi hulgikutsega (kuni 100 korraga). Tasuta plaani piir on 100 kirja päevas.
+
+### Kui midagi ei tööta
+
+| Rike | Varuvariant |
+|---|---|
+| Kiri ei läinud teele | osaleja real on viga kirjas; „Saada kiri uuesti“ või „Kopeeri link“ ja saada SMS-iga |
+| Kiri läks, aga mängija ei leia | rämpspost; etapi lehel e-postiga uus link; „Kopeeri link“ |
+| Mängija ei saa netti | haldur lisab ta telefoni teel („Lisa osaleja“) või vajutab „Märgi: tuleb“ |
+| Vale nimi või e-post | „Muuda andmeid“; nimi vahetub ka loosis ja tulemustes |
+| Loobub pärast tähtaega | helistab, haldur muudab oleku „Loobunud“ |
+| Leht ei tööta etapi päeval | eelmisel õhtul alla laaditud Exceli koond |
+| Andmed läksid katki | D1 Time Travel: taastamine 7 päeva (tasuta plaan) või 30 päeva tagant |
+
+Süsteem näeb, kas Resend võttis kirja vastu. Seda, kas kiri jõudis postkasti, ta ei näe (vt Resendi töölaud).
 
 ## Käsitsi muutmine ja reeglid
 
@@ -112,6 +154,9 @@ Leht küsib `/api/vus/olek` ja valib režiimi ise.
 |---|---|
 | `core.js` | asetus, formaadid, loos, ajakava, kontroll, kalendrifail (ühine brauserile ja serverile) |
 | `teenus.js` | toimingud: registreerimine, kinnitus, loobumine, korraldaja toimingud, kirjade tekstid |
+| `nimed.js` | nimede võrdlus, lähim edetabeli nimi, kleebitud nimekirja lugemine |
+| `mangijadLeht.js` | halduse mängijate nimekiri |
+| `../etapid-link.js` | menüüpunkt „Etapid“ pealehtedel, ilmub kui `VUS_AVALIK=1` |
 | `pood.js` | režiimi valik, demo andmed ja demo-postkast |
 | `sessioon.js` | serveri pool: kasutajad, rollid, sisselogimise küpsis, sisselogimise leht |
 | `tulemused.js` | skoor, viigireegel, grupitabelid, lõppjärjestus, punktid, turniirifail |
@@ -124,7 +169,8 @@ Leht küsib `/api/vus/olek` ja valib režiimi ise.
 | `../scripts/test_vus.mjs` | testid: `node scripts/test_vus.mjs` (API test kasutab Node'i SQLite'i) |
 
 Isikuandmed: e-post, telefon ja märkus on ainult D1-s, mitte avalikus GitHubi hoidlas. Isikliku lingi
-võtmest hoitakse ainult SHA-256 räsi. Kontaktandmed kustuvad 60 päeva pärast etappi (töölaua avamisel).
+võtmest hoitakse ainult SHA-256 räsi. Registreeringu kontaktandmed kustuvad 60 päeva pärast etappi (töölaua avamisel). Mängijate nimekirja
+kontaktid püsivad, kuni mängija lahkub või haldur ta kustutab.
 
 ## Päris režiimi seadistus (Cloudflare'i töölaual, ühekordne)
 
@@ -135,7 +181,7 @@ võtmest hoitakse ainult SHA-256 räsi. Kontaktandmed kustuvad 60 päeva pärast
 3. **Kasutajad.** Settings → Variables and Secrets → Add → tüüp **Secret**, nimi `VUS_KASUTAJAD`,
    väärtus nagu ülal („Lukk ja rollid“). Samuti nii Production kui Preview keskkonnale.
 4. **Uus deploy** (või push), et sidumine jõustuks. Nüüd töötab päris režiim; kirju veel ei saadeta,
-   kinnituslink näidatakse pärast registreerumist ekraanil (testrežiim).
+   kinnituslink näidatakse sisseloginud kasutajale ekraanil (testrežiim). Avalikule külastajale linki ekraanil ei näidata.
 
 Valikulised sammud:
 

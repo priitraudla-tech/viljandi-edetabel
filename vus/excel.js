@@ -232,7 +232,7 @@ function grupileht(wb, e) {
   pikk(ws, r, "Viigireegel: võitude arv → kahe võrdse vahel omavaheline mäng → kolme ja enama vahel omavaheliste mängude võidud, siis geimide vahe → asetus. Supertiebreak loeb ühe geimina.", 7, { size: 9, color: { argb: V.tekst3 } }, 95);
 }
 
-const OLEK = { osaleja: "Osaleja", kinnitamata: "Kinnitamata", ootel: "Ootel", loobunud: "Loobus" };
+const OLEK = { osaleja: "Osaleja", kinnitamata: "Kinnitamata", kontroll: "Ootab kinnitust", ootel: "Ootel", loobunud: "Loobus" };
 
 function osalejaleht(wb, e, osalejad) {
   const ws = uusLeht(wb, "Osalejad", [5, 26, 8, 13, 10, 30, 16, 10, 17, 30], { pais: 1, rist: true });
@@ -248,7 +248,7 @@ function osalejaleht(wb, e, osalejad) {
     { pais: "VARASEIM", joondus: "center", vaartus: (o) => o.varaseim || null },
     { pais: "REGISTREERUS", vaartus: (o) => tallinnaKp(o.aeg), formaat: "dd.mm.yyyy hh:mm", font: () => ({ color: { argb: V.tekst3 }, size: 10 }) },
     { pais: "MÄRKUS", vaartus: (o) => [o.markus, o.lisasKorraldaja ? "lisas korraldaja" : ""].filter(Boolean).join(" · ") || null, murra: true, font: () => ({ color: { argb: V.tekst3 }, size: 10 }) },
-  ], osalejad || [], { nummerda: true });
+  ], (osalejad || []).filter((o) => o.olek !== "kutsutud"), { nummerda: true });
 }
 
 function logileht(wb, e) {

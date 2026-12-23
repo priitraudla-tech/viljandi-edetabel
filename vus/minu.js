@@ -7,7 +7,53 @@ import {
 } from "./ui.js";
 
 const vaade = $("#vaade");
-const t = new URLSearchParams(location.search).get("t");
+const paring = new URLSearchParams(location.search);
+const t = paring.get("t");
+
+// Kutse: kaks nuppu. Vastust saab kuni tähtajani muuta.
+function vastus(v, status) {
+  const { reg: r, etapp: e } = v;
+  const varaseim = el("input", { type: "time", step: "900", value: r.varaseim || "" });
+  const markus = el("input", { maxlength: "300", value: r.markus || "" });
+  const vasta = (tulen) => async (ev) => {
+    ev.target.disabled = true;
+    try {
+      await kutsu("vasta", { t, tulen, varaseim: varaseim.value, markus: markus.value });
+      await kuva();
+      window.scrollTo({ top: 0 });
+    } catch (err) {
+      ev.target.disabled = false;
+      teade(status, err.message, "error");
+    }
+  };
+  return el("div", { class: "vus-vorm" },
+    r.olek === "kutsutud" ? el("p", {}, el("b", { text: "Kas tuled mängima?" })) : null,
+    v.saabTulla ? el("details", {}, el("summary", { text: "Lisa kellaaeg või märkus (valikuline)" }),
+      el("label", { class: "admin-field" }, "Saan alustada kõige varem", varaseim),
+      el("label", { class: "admin-field" }, "Märkus korraldajale", markus)) : null,
+    v.saabTulla ? el("p", { class: "muted small", text: "Vajutades „Tulen“ on su nimi nähtav osalejate nimekirjas, loosis ja tulemustes." }) : null,
+    el("div", { class: "vus-nupurida" },
+      v.saabTulla ? el("button", { class: "vus-btn", type: "button", text: r.olek === "loobunud" ? "Tulen siiski" : "Tulen", onclick: vasta(true) }) : null,
+      r.olek === "kutsutud" && v.saabLoobuda ? el("button", { class: "vus-btn ghost", type: "button", text: "Ei tule", onclick: vasta(false) }) : null),
+    r.olek === "kutsutud" && !v.saabTulla
+      ? el("p", { class: "vus-hoiatus", text: e.taid ? "Kohad on täis. Kui keegi loobub, saad siit uuesti proovida." : "Registreerimine on suletud. Kui tahad veel tulla, helista korraldajale." }) : null);
+}
+
+function lahkumine(k) {
+  const status = el("p", { class: "admin-status", role: "status" });
+  const nupud = el("div", { class: "vus-nupurida" });
+  const nupp = (tekst, kustuta, liik) => el("button", {
+    class: `vus-btn ${liik}`, type: "button", text: tekst,
+    onclick: async () => {
+      try { teade(status, (await kutsu("lahku", { k, kustuta })).teade, "ok"); nupud.remove(); } catch (err) { teade(status, err.message, "error"); }
+    },
+  });
+  nupud.append(nupp("Ära saada enam kutseid", false, "ghost"), nupp("Kustuta minu kontaktid", true, "ohtlik"));
+  asenda(vaade, el("section", { class: "vus-card" },
+    el("h2", { style: "margin-top:0", text: "VÜS mängijate nimekiri" }),
+    el("p", { text: "Oled nimekirjas, kuhu korraldaja saadab etappide kutsed. Siin saad kutsed lõpetada. Juba tehtud registreeringut see ei muuda." }),
+    nupud, status));
+}
 
 function kalendrisse(e, mangud) {
   const read = mangud.filter((m) => m.kell).map((m) => ({
@@ -30,6 +76,7 @@ async function kuva() {
   const olekuKaart = el("section", { class: "vus-card" },
     el("h2", { style: "margin-top:0", text: `Tere, ${r.nimi}!` }),
     v.kinnitati ? el("p", { class: "admin-status is-ok", text: "Registreering on kinnitatud." }) : null,
+    r.olek === "kontroll" ? el("p", { class: "vus-hoiatus", text: "E-post on kinnitatud. Selle nimega mängija on meil kirjas teise aadressiga, seepärast vaatab korraldaja registreeringu üle. Kui ta selle kinnitab, saad kirja." }) : null,
     v.taid ? el("p", { class: "vus-hoiatus", text: "Kohad said enne kinnitamist täis või registreerimine on suletud. Kui koht vabaneb, ava see link uuesti." }) : null,
     el("p", {}, margis(REG_OLEK[r.olek] || r.olek, liik),
       r.makstud ? margis("Makstud", "ok") : null),
@@ -39,8 +86,9 @@ async function kuva() {
       r.varaseim ? [el("dt", { text: "Kõige varem" }), el("dd", { text: r.varaseim })] : [],
       r.markus ? [el("dt", { text: "Märkus" }), el("dd", { text: r.markus })] : []),
     el("p", { class: "muted small", text: "Salvesta see leht järjehoidjaks: sama link näitab hiljem loosi ja sinu mänguaegu." }),
+    ["kutsutud", "loobunud"].includes(r.olek) ? vastus(v, status) : null,
     el("div", { class: "vus-nupurida" },
-      v.saabLoobuda ? el("button", {
+      v.saabLoobuda && r.olek !== "kutsutud" ? el("button", {
         class: "vus-btn ghost", type: "button", text: "Loobun osalemisest",
         onclick: async () => {
           if (!confirm("Kindel, et loobud? Sinu koht vabaneb teistele.")) return;
@@ -50,7 +98,7 @@ async function kuva() {
       r.email ? el("button", {
         class: "vus-btn ohtlik", type: "button", text: "Kustuta minu kontaktandmed",
         onclick: async () => {
-          if (!confirm("Kustutame e-posti, telefoni ja märkuse. See link lakkab töötamast. Jätkata?")) return;
+          if (!confirm("Kustutame e-posti, telefoni ja märkuse, ka mängijate nimekirjast. See link lakkab töötamast. Jätkata?")) return;
           try {
             const k = await kutsu("kustuta-andmed", { t });
             asenda(vaade, el("div", { class: "vus-card" }, el("p", { text: k.teade }),
@@ -88,6 +136,7 @@ async function kuva() {
 
 (async () => {
   await demoRiba();
+  if (paring.get("lahku")) return lahkumine(paring.get("lahku"));
   laadimine(vaade);
   if (!t) {
     vigaKasti(vaade, new Error("Link on puudulik. Ava link oma e-postist või küsi etapi lehelt uus."));

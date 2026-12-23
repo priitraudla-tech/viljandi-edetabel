@@ -17,7 +17,7 @@ import { github } from "../../../vus/github.js";
 import { kaivita, tallinnaAeg } from "../../../vus/teenus.js";
 import { kasutaja, lukus, avalik, leiaParooliga, looKypsis, kustutaKypsis, kustutaVolitus } from "../../../vus/sessioon.js";
 
-const MAX_KEHA = 20000;
+const MAX_KEHA = 60000;
 const SISENEMISE_AKEN = 15 * 60e3;
 const SISENEMISE_PIIR = 10;
 
@@ -34,6 +34,7 @@ const SKEEMA = [
   "CREATE TABLE IF NOT EXISTS registreeringud (id TEXT PRIMARY KEY, etapp_id TEXT NOT NULL, token_rasi TEXT, andmed TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS reg_etapp ON registreeringud (etapp_id)",
   "CREATE INDEX IF NOT EXISTS reg_token ON registreeringud (token_rasi)",
+  "CREATE TABLE IF NOT EXISTS mangijad (id TEXT PRIMARY KEY, andmed TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS sisenemised (ip TEXT NOT NULL, aeg INTEGER NOT NULL)",
 ];
 const skeemOlemas = new WeakSet();
@@ -73,7 +74,9 @@ export class D1Repo {
     return r ? JSON.parse(r.andmed) : null;
   }
   async registreeringRasiga(rasi) {
-    const r = await this.db.prepare("SELECT andmed FROM registreeringud WHERE token_rasi = ?").bind(rasi).first();
+    const r = (await this.db.prepare("SELECT andmed FROM registreeringud WHERE token_rasi = ?").bind(rasi).first())
+      // Varem saadetud link: räsi on kirje sees (vanadRasid).
+      || (await this.db.prepare("SELECT andmed FROM registreeringud WHERE instr(andmed, ?) > 0").bind(`"${rasi}"`).first());
     return r ? JSON.parse(r.andmed) : null;
   }
   async salvestaReg(r) {
@@ -81,6 +84,26 @@ export class D1Repo {
       .prepare("INSERT INTO registreeringud (id, etapp_id, token_rasi, andmed) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET etapp_id = excluded.etapp_id, token_rasi = excluded.token_rasi, andmed = excluded.andmed")
       .bind(r.id, r.etappId, r.tokenRasi || null, JSON.stringify(r))
       .run();
+  }
+  // Mitu kirjet ühe päringuga: tasuta plaanil on 50 päringut käivituse kohta.
+  async salvestaRegid(list) {
+    await this.db
+      .prepare("INSERT INTO registreeringud (id, etapp_id, token_rasi, andmed) SELECT json_extract(value, '$.id'), json_extract(value, '$.etappId'), json_extract(value, '$.tokenRasi'), value FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET etapp_id = excluded.etapp_id, token_rasi = excluded.token_rasi, andmed = excluded.andmed")
+      .bind(JSON.stringify(list))
+      .run();
+  }
+  async mangijad() {
+    const { results } = await this.db.prepare("SELECT andmed FROM mangijad").all();
+    return results.map((r) => JSON.parse(r.andmed));
+  }
+  async salvestaMangijad(list) {
+    await this.db
+      .prepare("INSERT INTO mangijad (id, andmed) SELECT json_extract(value, '$.id'), value FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET andmed = excluded.andmed")
+      .bind(JSON.stringify(list))
+      .run();
+  }
+  async kustutaMangija(id) {
+    await this.db.prepare("DELETE FROM mangijad WHERE id = ?").bind(String(id || "")).run();
   }
   async kustutaReg(id) {
     await this.db.prepare("DELETE FROM registreeringud WHERE id = ?").bind(id).run();
@@ -99,23 +122,50 @@ export class D1Repo {
 
 // ---------- kirjad ----------
 
+// Vastus on iga kirja kohta {} või { viga }. Haldur näeb viga osaleja real.
 function saatja(env) {
-  if (!env.RESEND_API_KEY || !env.VUS_FROM) return { saada: async () => {}, testreziim: true };
-  return {
-    testreziim: env.VUS_TESTREZIIM === "1",
-    saada: async (kiri) => {
-      const r = await fetch("https://api.resend.com/emails", {
+  if (!env.RESEND_API_KEY || !env.VUS_FROM) {
+    const pole = { viga: "kirjade saatmine pole seadistatud" };
+    return { saada: async () => pole, saadaKoik: async (kirjad) => kirjad.map(() => pole), testreziim: true };
+  }
+  const sisu = (kiri) => ({
+    from: env.VUS_FROM,
+    to: [kiri.kellele],
+    subject: kiri.teema,
+    text: kiri.tekst,
+    ...(env.VUS_REPLY_TO ? { reply_to: env.VUS_REPLY_TO } : {}),
+  });
+  const postita = async (tee, keha) => {
+    try {
+      const r = await fetch(`https://api.resend.com/${tee}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          from: env.VUS_FROM,
-          to: [kiri.kellele],
-          subject: kiri.teema,
-          text: kiri.tekst,
-          ...(env.VUS_REPLY_TO ? { reply_to: env.VUS_REPLY_TO } : {}),
-        }),
+        body: JSON.stringify(keha),
       });
-      if (!r.ok) console.log("Resend viga", r.status, await r.text());
+      if (r.ok) return {};
+      const j = await r.json().catch(() => ({}));
+      console.log("Resend viga", r.status, j.name || "");
+      return { status: r.status, viga: r.status === 429 ? "kirjade päeva- või kuupiir on täis" : `Resend ${r.status}: ${j.message || "tundmatu viga"}` };
+    } catch (e) {
+      return { status: 0, viga: "Resend ei vastanud" };
+    }
+  };
+  // Üks vigane aadress lükkab tagasi terve hulgikutse. Siis poolitatakse, kuni vigane jääb üksi.
+  let katseid = 0;
+  const hulk = async (kirjad) => {
+    katseid++;
+    const v = await postita("emails/batch", kirjad.map(sisu));
+    if (!v.viga || kirjad.length === 1 || ![400, 422].includes(v.status) || katseid > 20) return kirjad.map(() => v);
+    const pool = Math.ceil(kirjad.length / 2);
+    return [...(await hulk(kirjad.slice(0, pool))), ...(await hulk(kirjad.slice(pool)))];
+  };
+  return {
+    testreziim: env.VUS_TESTREZIIM === "1",
+    saada: (kiri) => postita("emails", sisu(kiri)),
+    saadaKoik: async (kirjad) => {
+      const valja = [];
+      for (let i = 0; i < kirjad.length; i += 100) valja.push(...(await hulk(kirjad.slice(i, i + 100))));
+      return valja;
     },
   };
 }
@@ -198,8 +248,10 @@ export async function onRequest(context) {
     repo,
     base: new URL(request.url).origin,
     nyyd: () => tallinnaAeg(),
-    testreziim: kirjad.testreziim,
+    // Isiklik link ekraanil ainult sisseloginud testijale, mitte avalikule külastajale.
+    testreziim: kirjad.testreziim && !!keegi && keegi.roll !== "sisestaja",
     saada: kirjad.saada,
+    saadaKoik: kirjad.saadaKoik,
     kasutaja: keegi,
     github: github(env),
   };

@@ -91,10 +91,25 @@ class DemoRepo {
     return klooni(this.d.regs[id]) || null;
   }
   async registreeringRasiga(rasi) {
-    return klooni(Object.values(this.d.regs).find((r) => r.tokenRasi === rasi)) || null;
+    return klooni(Object.values(this.d.regs).find((r) => r.tokenRasi === rasi || r.vanadRasid?.includes(rasi))) || null;
   }
   async salvestaReg(r) {
     this.d.regs[r.id] = klooni(r);
+    salvestaDemo(this.d);
+  }
+  async salvestaRegid(list) {
+    for (const r of list) this.d.regs[r.id] = klooni(r);
+    salvestaDemo(this.d);
+  }
+  async mangijad() {
+    return Object.values(this.d.mangijad).map(klooni);
+  }
+  async salvestaMangijad(list) {
+    for (const m of list) this.d.mangijad[m.id] = klooni(m);
+    salvestaDemo(this.d);
+  }
+  async kustutaMangija(id) {
+    delete this.d.mangijad[id];
     salvestaDemo(this.d);
   }
   async kustutaReg(id) {
@@ -122,8 +137,8 @@ let demoAndmed = null;
 async function laeDemo() {
   if (demoAndmed) return demoAndmed;
   const d = loeDemo();
-  if (d && d.versioon === 2) return (demoAndmed = d);
-  demoAndmed = { versioon: 2, etapid: {}, regs: {}, postkast: [] };
+  if (d && d.versioon === 3) return (demoAndmed = d);
+  demoAndmed = { versioon: 3, etapid: {}, regs: {}, mangijad: {}, postkast: [] };
   await kulvaDemo(demoAndmed);
   salvestaDemo(demoAndmed);
   return demoAndmed;
@@ -213,5 +228,6 @@ async function kulvaDemo(d) {
   });
   for (const nimi of [n[1], n[2], n[4], n[7], n[9]]) await toiming("h-lisa-osaleja", { id: avatud.etapp.id, nimi });
   await toiming("h-olek", { id: avatud.etapp.id, olek: "avatud" });
+  await toiming("h-impordi-mangijad", { mangijad: n.slice(0, 14).map((nimi, i) => ({ nimi, email: i < 12 ? `mangija${i + 1}@naide.ee` : "", telefon: "" })) });
   d.postkast = [];
 }

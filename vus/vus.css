@@ -216,3 +216,16 @@ code { font: 600 13px/1 var(--font-mono); color: var(--text); }
 .vus-vol-uus { margin-top: 12px; box-shadow: inset 0 0 0 2px var(--accent); }
 .vus-vol-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
 .vus-vol-rida { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-inset), var(--shadow-ring); }
+
+/* ---------- mängijate nimekiri ja kutsed ---------- */
+.vus-kirjaviga { color: var(--down); }
+.vus-rea-menuu summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; color: var(--accent); font-size: 13px; }
+.vus-rea-menuu > div { display: grid; gap: 6px; min-width: 150px; padding: 4px 0; }
+.vus-kleebi { width: 100%; min-height: 150px; font: 400 14px/1.5 var(--font-mono); }
+.vus-kaks > div > .vus-card + .vus-card { margin-top: 14px; }
+.vus-mangijad td input:not([type=checkbox]) {
+  width: 100%; min-width: 150px; min-height: 40px; padding: 0 10px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--r-sm); font: 400 14px/1.4 var(--font-body);
+}
+.vus-mangijad td input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
+.vus-mangijad td input:disabled { opacity: 0.55; }
