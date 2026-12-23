@@ -218,6 +218,8 @@ code { font: 600 13px/1 var(--font-mono); color: var(--text); }
 .vus-vol-rida { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-inset), var(--shadow-ring); }
 
 /* ---------- mängijate nimekiri ja kutsed ---------- */
+.vus-kirjaaken a.vus-btn { text-decoration: none; }
+.vus-kirjaaken .vus-kiri-tekst { max-height: 34vh; overflow: auto; overflow-wrap: anywhere; padding: 12px 14px; border-radius: var(--r-md); background: var(--surface); }
 .vus-kirjaviga { color: var(--down); }
 .vus-rea-menuu summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; color: var(--accent); font-size: 13px; }
 .vus-rea-menuu > div { display: grid; gap: 6px; min-width: 150px; padding: 4px 0; }

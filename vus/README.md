@@ -38,7 +38,7 @@ vahetus logib välja ainult selle inimese. Rolli muutus (näiteks Pihl → `hald
 10 vale katset 15 minuti jooksul samalt IP-lt → 15 min paus.
 
 Kui registreerimine avatakse kõigile, pane `VUS_AVALIK=1`: avalikud lehed lähevad lahti, haldus jääb
-parooli taha ja pealehtede menüüsse ilmub „04 Etapid“. Enne seda sea üles kirjade saatmine (Resend).
+parooli taha ja pealehtede menüüsse ilmub „04 Etapid“. Enne seda proovi läbi kutse saatmine (vt „Kirjad korraldaja postkastist“).
 
 ### Volitus: tulemuste sisestaja
 
@@ -79,13 +79,31 @@ Paroole ega kontosid mängijatel pole. Iga registreeringu juures on isiklik link
 3. Iga kutse lõpus on lahkumise link. Lahkunut import tagasi ei too ja haldur tema kutseid sisse ei lülita;
    tagasi tuleb ta ise, registreerumisvormi linnukesega.
 
-Kirjad lähevad Resendi hulgikutsega (kuni 100 korraga). Tasuta plaani piir on 100 kirja päevas.
+### Kirjad korraldaja postkastist (vaikimisi)
+
+Kui `RESEND_API_KEY` või `VUS_FROM` puudub, siis süsteem ise kirju ei saada. Ta koostab iga kirja valmis ja
+korraldaja saadab selle oma meiliprogrammist, näiteks Hotmailist. Domeeni ega välist teenust pole vaja.
+
+1. **Saada kutsed** (või „Osalejad“ → **Saada kirjad**) avab akna, kus kirjad on järjest: saaja, teema, tekst, isiklik link.
+2. **Ava meiliprogrammis** avab valmis kirja, vajuta seal „Saada“. **Ava Outlookis (veeb)** täidab saaja ja
+   teema, tekst on lõikelaual (Ctrl+V): Outlooki veeb kaotab aadressilt tulnud teksti reavahetused.
+3. Tagasi aknas vajuta **Saatsin ära, järgmine**. Alles siis läheb kiri saadetuks. Pooleli jäänud kirjad
+   ootavad „Osalejad“ lehel edasi.
+4. Pärast avaldamist saab ajakava saata ühe kirjaga kõigile (pimekoopia); isiklikke linke selles pole.
+
+Avaliku vormi täitnu kinnituskiri ja kadunud lingi soov jäävad samuti ootele. Link tekib alles kirja koostamisel.
+
+Microsoft Graphi kaudu Hotmailist automaatselt ei saadeta: alates 16.11.2026 võtab see erakontode kirjad vastu,
+aga ei toimeta neid kohale (https://learn.microsoft.com/en-us/answers/questions/6097999/).
+
+Kui Resend on seadistatud, lähevad kirjad ise, hulgikutsega (kuni 100 korraga). Tasuta plaani piir on 100 kirja päevas.
 
 ### Kui midagi ei tööta
 
 | Rike | Varuvariant |
 |---|---|
-| Kiri ei läinud teele | osaleja real on viga kirjas; „Saada kiri uuesti“ või „Kopeeri link“ ja saada SMS-iga |
+| Meiliprogramm ei avane | „Ava Outlookis (veeb)“ või „Kopeeri tekst“ ja saada SMS-i või Messengeriga |
+| Kiri ei läinud teele (Resend) | osaleja real on viga kirjas; „Saada kiri uuesti“ või „Kopeeri link“ ja saada SMS-iga |
 | Kiri läks, aga mängija ei leia | rämpspost; etapi lehel e-postiga uus link; „Kopeeri link“ |
 | Mängija ei saa netti | haldur lisab ta telefoni teel („Lisa osaleja“) või vajutab „Märgi: tuleb“ |
 | Vale nimi või e-post | „Muuda andmeid“; nimi vahetub ka loosis ja tulemustes |
@@ -155,6 +173,7 @@ Leht küsib `/api/vus/olek` ja valib režiimi ise.
 | `core.js` | asetus, formaadid, loos, ajakava, kontroll, kalendrifail (ühine brauserile ja serverile) |
 | `teenus.js` | toimingud: registreerimine, kinnitus, loobumine, korraldaja toimingud, kirjade tekstid |
 | `nimed.js` | nimede võrdlus, lähim edetabeli nimi, kleebitud nimekirja lugemine |
+| `kirjad.js` | kirja aken: valmis kiri korraldaja meiliprogrammi |
 | `mangijadLeht.js` | halduse mängijate nimekiri |
 | `../etapid-link.js` | menüüpunkt „Etapid“ pealehtedel, ilmub kui `VUS_AVALIK=1` |
 | `pood.js` | režiimi valik, demo andmed ja demo-postkast |
@@ -180,12 +199,12 @@ kontaktid püsivad, kuni mängija lahkub või haldur ta kustutab.
    muutuja nimi `VUS_DB`, andmebaas `vus`. Tee seda nii Production kui Preview keskkonnale.
 3. **Kasutajad.** Settings → Variables and Secrets → Add → tüüp **Secret**, nimi `VUS_KASUTAJAD`,
    väärtus nagu ülal („Lukk ja rollid“). Samuti nii Production kui Preview keskkonnale.
-4. **Uus deploy** (või push), et sidumine jõustuks. Nüüd töötab päris režiim; kirju veel ei saadeta,
-   kinnituslink näidatakse sisseloginud kasutajale ekraanil (testrežiim). Avalikule külastajale linki ekraanil ei näidata.
+4. **Uus deploy** (või push), et sidumine jõustuks. Nüüd töötab päris režiim; kirjad saadab
+   korraldaja oma postkastist, kinnituslink näidatakse sisseloginud kasutajale ka ekraanil. Avalikule külastajale linki ekraanil ei näidata.
 
 Valikulised sammud:
 
-5. **E-post (Resend).** Loo konto resend.com-is, lisa saatja domeen (näiteks `kiri.sinudomeen.ee`; domeen peab olema oma, `pages.dev` ei sobi) ja
+5. **Automaatsed kirjad (Resend).** Ainult siis, kui on oma domeen. Loo konto resend.com-is, lisa saatja domeen (näiteks `kiri.sinudomeen.ee`; domeen peab olema oma, `pages.dev` ei sobi) ja
    lisa domeeni DNS-i Resendi antud kirjed. Seejärel muutujad `RESEND_API_KEY` (Secret) ja
    `VUS_FROM` (näiteks `VÜS <vus@kiri.sinudomeen.ee>`), soovi korral `VUS_REPLY_TO`.
    Kui ka pärast seda on vaja linki ekraanil näha, pane `VUS_TESTREZIIM=1`.

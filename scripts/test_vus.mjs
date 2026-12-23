@@ -581,6 +581,66 @@ console.log("Kutsed ja mängijate nimekiri");
   await eeldaViga(() => h("h-salvesta-mangija", { ...lahkunud, kutsed: true }), "haldur lahkunule kutseid sisse ei lülita");
 }
 
+console.log("Kirjad korraldaja postkastist");
+{
+  const { mailto, outlook } = await import("../vus/kirjad.js");
+  const ctx = {
+    repo: malurepo(), base: "https://x", nyyd: () => tallinnaAeg(), testreziim: false, kasitsi: true,
+    saada: async () => { throw new Error("käsitsi režiimis ei tohi saata"); },
+  };
+  const h = (t, a) => kaivita(ctx, t, a, "haldur");
+  const m = (t, a) => kaivita(ctx, t, a, null);
+  const reg = (nimi) => Object.values(ctx.repo.d.regs).find((r) => r.nimi === nimi);
+  const voti = (kiri) => /t=([\w-]+)/.exec(kiri.tekst)?.[1];
+  const nimed4 = ["Märt Kask", "Eneli Pihl", "Ants Tamm", "Ilja Kuusk"];
+  await h("h-impordi-mangijad", { mangijad: nimed4.map((nimi, i) => ({ nimi, email: `k${i}@x.ee` })) });
+  const { etapp: e } = await h("h-salvesta-etapp", { nimi: "Masters", kuupaev: "2099-01-09", koht: "Kaalu 2", valjakud: "V1\nV2" });
+  await h("h-olek", { id: e.id, olek: "avatud" });
+  const k = await h("h-kutsu", { id: e.id, kellele: "uued" });
+  kontroll(k.kasitsi && k.osalejad.filter((r) => r.ootel === "kutse").length === 4 && /Kirju on valmis: 4/.test(k.teade), `kutsed jäävad ootele (${k.teade})`);
+  kontroll(k.kutsed.vastamata === 0, "saatmata kutset meelde ei tuletata");
+  await eeldaViga(() => m("h-kiri", { regId: reg("Märt Kask").id }), "avalik külastaja kirja (linki) ei saa");
+  await eeldaViga(() => kaivita(ctx, "h-kiri", { regId: reg("Märt Kask").id }, "vaataja"), "vaataja kirja (linki) ei saa");
+  const { kiri } = await h("h-kiri", { regId: reg("Märt Kask").id });
+  kontroll(kiri.kellele === "k0@x.ee" && /^Kutse: Masters/.test(kiri.teema) && /lahku=/.test(kiri.tekst), "kiri on valmis: saaja, teema, tekst");
+  kontroll(reg("Märt Kask").kiri.ok === false, "koostamine ei märgi kirja saadetuks");
+  const u = new URL(mailto(kiri));
+  kontroll(decodeURIComponent(u.pathname) === "k0@x.ee" && u.searchParams.get("body").replace(/\r\n/g, "\n") === kiri.tekst && !mailto(kiri).includes("+"), "mailto: tekst ja reavahetused jäävad alles");
+  kontroll(new URL(outlook(kiri)).searchParams.get("to") === "k0@x.ee" && !outlook(kiri).includes("body="), "Outlooki veebilink: saaja ja teema, tekst lõikelaualt");
+  const s = await h("h-kiri-saadetud", { id: e.id, regIds: kiri.regIds });
+  kontroll(s.osalejad.filter((r) => r.ootel).length === 3 && s.kutsed.vastamata === 1, "saadetuks märgitud, 3 ootab");
+  await m("vasta", { t: voti(kiri), tulen: true });
+  kontroll(reg("Märt Kask").olek === "osaleja", "kirjas olev link töötab");
+  // Kutse läks SMS-iga ja mängija vastas: ootel kiri kaob
+  const { link } = await h("h-link", { regId: reg("Eneli Pihl").id });
+  await m("vasta", { t: link.split("t=")[1], tulen: true });
+  kontroll(!(await h("h-osalejad", { id: e.id })).osalejad.find((r) => r.nimi === "Eneli Pihl").ootel, "vastanule kutset enam saata ei paku");
+  // Avalik vorm ja kadunud link
+  const enne = reg("Märt Kask").tokenRasi;
+  for (let i = 0; i < 12; i++) {
+    await m("uus-link", { etappId: e.id, email: "k0@x.ee" });
+    await m("registreeru", { etappId: e.id, nimi: "Märt Kask", email: "k0@x.ee", noustun: true });
+  }
+  kontroll(reg("Märt Kask").tokenRasi === enne && (await m("minu", { t: voti(kiri) })).reg.nimi === "Märt Kask", "korduv lingi küsimine ei tühista kehtivat linki");
+  const uus = await m("registreeru", { etappId: e.id, nimi: "Uus Tulija", email: "uus@x.ee", noustun: true });
+  kontroll(uus.kasitsi && !uus.link && /Korraldaja saadab/.test(uus.teade), "avalik vorm: link ekraanile ei tule, teade on õige");
+  const kinnitus = (await h("h-kiri", { regId: reg("Uus Tulija").id })).kiri;
+  kontroll(/^Kinnita registreerumine/.test(kinnitus.teema) && (await m("minu", { t: voti(kinnitus) })).kinnitati && !reg("Uus Tulija").kiri, "kinnituskiri töötab, lisakirja ootele ei jää");
+  // Loos, avaldamine, ühine kiri
+  await h("h-olek", { id: e.id, olek: "suletud" });
+  await h("h-loosi", { id: e.id, formaat: "rr1", seeme: "s", edetabel: nimed4 });
+  const av = await h("h-avalda", { id: e.id });
+  const oo = (await h("h-osalejad", { id: e.id })).osalejad.filter((r) => r.ootel === "ajakava");
+  kontroll(oo.length === 3 && /Saatmist ootab kirju: 3/.test(av.teade), `ajakava kirjad ootel (${av.teade})`);
+  const oma = (await h("h-kiri", { regId: oo[0].id })).kiri;
+  kontroll(/Sinu mängud:\n {2}\d/.test(oma.tekst) && !!voti(oma), "ajakava kirjas on oma mängud ja link");
+  const yks = (await h("h-uhine-kiri", { id: e.id })).kiri;
+  kontroll(yks.pimekoopia.length === 3 && !/[?&]t=/.test(yks.tekst) && !yks.kellele, "ühine kiri: pimekoopia, isiklikke linke pole");
+  kontroll(new URL(mailto(yks)).searchParams.get("bcc").split(",").length === 3, "ühine kiri: aadressid väljal Bcc");
+  await h("h-kiri-saadetud", { id: e.id, regIds: yks.regIds });
+  await eeldaViga(() => h("h-uhine-kiri", { id: e.id }), "pärast saatmist ootel pole");
+}
+
 console.log("Kutsed: D1 päringud ja Resendi hulgikutse");
 {
   let paringuid = 0;
