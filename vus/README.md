@@ -185,9 +185,9 @@ kontaktid püsivad, kuni mängija lahkub või haldur ta kustutab.
 
 Valikulised sammud:
 
-5. **E-post (Resend).** Loo konto resend.com-is, lisa saatja domeen (näiteks `vus.fellinrackets.ee`) ja
+5. **E-post (Resend).** Loo konto resend.com-is, lisa saatja domeen (näiteks `kiri.sinudomeen.ee`; domeen peab olema oma, `pages.dev` ei sobi) ja
    lisa domeeni DNS-i Resendi antud kirjed. Seejärel muutujad `RESEND_API_KEY` (Secret) ja
-   `VUS_FROM` (näiteks `VÜS <vus@vus.fellinrackets.ee>`), soovi korral `VUS_REPLY_TO`.
+   `VUS_FROM` (näiteks `VÜS <vus@kiri.sinudomeen.ee>`), soovi korral `VUS_REPLY_TO`.
    Kui ka pärast seda on vaja linki ekraanil näha, pane `VUS_TESTREZIIM=1`.
 6. **Robotitõrje (Turnstile).** Turnstile → Add widget, hostiks `viljandi-edetabel.pages.dev`.
    Muutujad `TURNSTILE_SITEKEY` ja `TURNSTILE_SECRET` (Secret).
